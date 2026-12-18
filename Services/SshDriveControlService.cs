@@ -328,6 +328,58 @@ public class SshDriveControlService : IDisposable
     private static bool ValidateDevice(string path) =>
         !string.IsNullOrWhiteSpace(path) && SafeDeviceRegex.IsMatch(path.Trim());
 
+    // Tailscale status & install helpers for Remote Access
+    public async Task<HexCasa.Models.TailscaleStatusInfo> CheckTailscaleStatusAsync()
+    {
+        var info = new HexCasa.Models.TailscaleStatusInfo();
+        if (_session.IsDemoMode)
+        {
+            return new HexCasa.Models.TailscaleStatusInfo
+            {
+                Installed = true,
+                Running = true,
+                TailscaleIp = "100.104.22.18",
+                DnsName = "casaos-nas.tail8f2a1.ts.net",
+                RawStatus = "100.104.22.18  casaos-nas  linux  active (Demo)"
+            };
+        }
+
+        if (!IsConnected)
+        {
+            info.RawStatus = "Connect the SSH Bridge first to inspect Tailscale on the host.";
+            return info;
+        }
+
+        var (whichOk, whichOut, _) = await RunSudoCommandAsync("which tailscale || command -v tailscale || true");
+        info.Installed = whichOk && !string.IsNullOrWhiteSpace(whichOut);
+        if (!info.Installed)
+        {
+            info.RawStatus = "Tailscale is not installed on this host yet.";
+            return info;
+        }
+
+        var (ipOk, ipOut, _) = await RunSudoCommandAsync("tailscale ip -4 2>/dev/null | head -n 1 || true");
+        var (stOk, stOut, stErr) = await RunSudoCommandAsync("tailscale status 2>&1 || true");
+        info.TailscaleIp = ipOk ? ipOut.Trim() : string.Empty;
+        info.Running = !string.IsNullOrWhiteSpace(info.TailscaleIp);
+        info.RawStatus = string.IsNullOrWhiteSpace(stOut) ? stErr : stOut;
+
+        var (_, dnsOut, _) = await RunSudoCommandAsync("tailscale status --json 2>/dev/null | grep -o '\"DNSName\":\"[^\"]*\"' | head -n 1 | cut -d'\"' -f4 || true");
+        info.DnsName = dnsOut.Trim().TrimEnd('.');
+        return info;
+    }
+
+    public async Task<(bool Ok, string Message)> InstallTailscaleAsync()
+    {
+        if (_session.IsDemoMode)
+            return (true, "Tailscale installed (Demo).");
+
+        var (ok, _, err) = await RunSudoCommandAsync("curl -fsSL https://tailscale.com/install.sh | sh");
+        return ok
+            ? (true, "Tailscale installed! Open the Terminal tab and run 'sudo tailscale up' to authenticate.")
+            : (false, $"Install failed: {err}");
+    }
+
     public void Dispose()
     {
         Disconnect();

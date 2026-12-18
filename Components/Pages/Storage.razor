@@ -4,6 +4,15 @@
 @inject SshDriveControlService Ssh
 @inject NavigationManager Nav
 
+@if (!Session.Permissions.IsAdmin && !Session.Permissions.CanAccessStorage)
+{
+    <div class="hex-card" style="text-align:center; padding:44px 20px;">
+        <h2 style="margin:0 0 8px;">Access Restricted</h2>
+        <p style="color:var(--text-secondary); font-size:13.5px; margin:0;">Your HexCasa account does not have permission to view Storage &amp; Drives.</p>
+    </div>
+    return;
+}
+
 <div style="display:flex; flex-direction:column; gap:22px;">
     <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px;">
         <div>

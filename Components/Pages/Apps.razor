@@ -3,6 +3,15 @@
 @inject CasaOsApiClient Api
 @inject NavigationManager Nav
 
+@if (!Session.Permissions.IsAdmin && !Session.Permissions.CanAccessApps)
+{
+    <div class="hex-card" style="text-align:center; padding:44px 20px;">
+        <h2 style="margin:0 0 8px;">Access Restricted</h2>
+        <p style="color:var(--text-secondary); font-size:13.5px; margin:0;">Your HexCasa account does not have permission to view Apps. Ask an administrator to enable it in Settings → Users &amp; Access.</p>
+    </div>
+    return;
+}
+
 <div style="display:flex; flex-direction:column; gap:20px;">
     @* Top Controls *@
     <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:14px;">
@@ -19,13 +28,16 @@
             <input class="hex-input" style="width:240px;"
                    placeholder="@(_tab == "store" ? "Search all app stores..." : "Search installed apps...")"
                    @bind="_search" @bind:event="oninput" />
-            <button class="btn btn-primary" @onclick="OpenCustomInstallModal">+ Install Custom App</button>
-            @if (_tab == "store")
+            @if (Session.Permissions.IsAdmin || Session.Permissions.CanManageApps)
             {
-                <button class="btn" @onclick="OpenStoresModalAsync">App Stores</button>
-                <button class="btn" @onclick="SyncStoresAsync" disabled="@_syncingStores">
-                    @(_syncingStores ? "Syncing..." : "Sync Stores")
-                </button>
+                <button class="btn btn-primary" @onclick="OpenCustomInstallModal">+ Install Custom App</button>
+                @if (_tab == "store")
+                {
+                    <button class="btn" @onclick="OpenStoresModalAsync">App Stores</button>
+                    <button class="btn" @onclick="SyncStoresAsync" disabled="@_syncingStores">
+                        @(_syncingStores ? "Syncing..." : "Sync Stores")
+                    </button>
+                }
             }
             <button class="btn" @onclick="RefreshCurrentTabAsync" disabled="@_loading">
                 @(_loading ? "Loading..." : "Refresh")
@@ -88,7 +100,10 @@
                                     </div>
                                 </div>
                             </div>
-                            <button class="btn btn-sm" title="Edit App Settings" @onclick="() => OpenEditAsync(app)">Edit</button>
+                            @if (Session.Permissions.IsAdmin || Session.Permissions.CanManageApps)
+                            {
+                                <button class="btn btn-sm" title="Edit App Settings" @onclick="() => OpenEditAsync(app)">Edit</button>
+                            }
                         </div>
 
                         <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; padding-top:10px; border-top:1px solid var(--border-subtle);">
@@ -100,18 +115,21 @@
                                 <button class="btn btn-sm" @onclick="() => OpenLogsAsync(app)">Logs</button>
                             </div>
 
-                            <div style="display:flex; gap:6px;">
-                                @if (app.IsRunning)
-                                {
-                                    <button class="btn btn-sm" disabled="@(_busyApp == app.Name)" @onclick='() => SetStatusAsync(app.Name, "restart")'>Restart</button>
-                                    <button class="btn btn-sm btn-danger" disabled="@(_busyApp == app.Name)" @onclick='() => SetStatusAsync(app.Name, "stop")'>Stop</button>
-                                }
-                                else
-                                {
-                                    <button class="btn btn-sm btn-primary" disabled="@(_busyApp == app.Name)" @onclick='() => SetStatusAsync(app.Name, "start")'>Start</button>
-                                    <button class="btn btn-sm btn-danger" disabled="@(_busyApp == app.Name)" @onclick="() => _confirmUninstall = app">Remove</button>
-                                }
-                            </div>
+                            @if (Session.Permissions.IsAdmin || Session.Permissions.CanManageApps)
+                            {
+                                <div style="display:flex; gap:6px;">
+                                    @if (app.IsRunning)
+                                    {
+                                        <button class="btn btn-sm" disabled="@(_busyApp == app.Name)" @onclick='() => SetStatusAsync(app.Name, "restart")'>Restart</button>
+                                        <button class="btn btn-sm btn-danger" disabled="@(_busyApp == app.Name)" @onclick='() => SetStatusAsync(app.Name, "stop")'>Stop</button>
+                                    }
+                                    else
+                                    {
+                                        <button class="btn btn-sm btn-primary" disabled="@(_busyApp == app.Name)" @onclick='() => SetStatusAsync(app.Name, "start")'>Start</button>
+                                        <button class="btn btn-sm btn-danger" disabled="@(_busyApp == app.Name)" @onclick="() => _confirmUninstall = app">Remove</button>
+                                    }
+                                </div>
+                            }
                         </div>
                     </div>
                 }
