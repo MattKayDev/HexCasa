@@ -101,6 +101,25 @@
         </div>
     }
 
+    @if (_tab == "installed" && UpdatingVisibleApps.Count > 0)
+    {
+        <div class="hex-card" style="padding:14px 18px; border-color:rgba(245,158,11,0.42); display:flex; flex-direction:column; gap:10px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+                <div style="display:flex; align-items:center; gap:10px;">
+                    <span class="status-dot amber"></span>
+                    <div>
+                        <strong style="font-size:14px;">Updating @UpdatingVisibleApps.Count App(s) on CasaOS...</strong>
+                        <div style="font-size:12px; color:var(--text-secondary);">@string.Join(", ", UpdatingVisibleApps.Select(a => a.Title)) — pulling latest Docker images in background</div>
+                    </div>
+                </div>
+                <span class="badge badge-amber">In Progress</span>
+            </div>
+            <div class="hex-bar-track" style="height:6px;">
+                <div class="hex-bar-fill hex-bar-indeterminate" style="width:100%"></div>
+            </div>
+        </div>
+    }
+
     @if (_tab == "installed" && UpgradableVisibleApps.Count > 0 && (Session.Permissions.IsAdmin || Session.Permissions.CanManageApps))
     {
         <div class="hex-card" style="padding:14px 18px; border-color:rgba(139,92,246,0.42); background:linear-gradient(135deg, rgba(139,92,246,0.14), var(--bg-surface)); display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px;">
@@ -164,7 +183,11 @@
                                     <div style="font-weight:600; font-size:14.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">@app.Title</div>
                                     <div style="display:flex; align-items:center; gap:6px; margin-top:4px; flex-wrap:wrap;">
                                         <span class="badge @(app.IsRunning ? "badge-green" : "badge-muted")">@(app.IsRunning ? "Running" : app.Status)</span>
-                                        @if (IsAppUpgradable(app))
+                                        @if (IsAppUpdating(app))
+                                        {
+                                            <span class="badge badge-amber">Updating...</span>
+                                        }
+                                        else if (IsAppUpgradable(app))
                                         {
                                             <span class="badge badge-purple">Update</span>
                                         }
@@ -769,17 +792,30 @@
     private int _storeDisplayLimit = 48;
     private string? _storeFeedback;
 
-    // App Updates Checker
-    private HashSet<string> _upgradableIds = new(StringComparer.OrdinalIgnoreCase);
+    // App Updates Checker (appId -> "idle" | "updating")
+    private Dictionary<string, string> _upgradableMap = new(StringComparer.OrdinalIgnoreCase);
     private bool _checkingUpdates;
     private bool _updatingAll;
+    private CancellationTokenSource? _updatePollCts;
+
+    private string? GetAppUpgradeState(InstalledApp app)
+    {
+        if (_upgradableMap.TryGetValue(app.Name, out var st1)) return st1;
+        if (!string.IsNullOrWhiteSpace(app.StoreAppId) && _upgradableMap.TryGetValue(app.StoreAppId, out var st2)) return st2;
+        return null;
+    }
+
+    private bool IsAppUpdating(InstalledApp app) =>
+        string.Equals(GetAppUpgradeState(app), "updating", StringComparison.OrdinalIgnoreCase);
 
     private bool IsAppUpgradable(InstalledApp app) =>
-        _upgradableIds.Contains(app.Name) ||
-        (!string.IsNullOrWhiteSpace(app.StoreAppId) && _upgradableIds.Contains(app.StoreAppId));
+        string.Equals(GetAppUpgradeState(app), "idle", StringComparison.OrdinalIgnoreCase);
 
     private List<InstalledApp> UpgradableVisibleApps =>
         _installed.Where(a => !Session.ShouldHideApp(a) && IsAppUpgradable(a)).ToList();
+
+    private List<InstalledApp> UpdatingVisibleApps =>
+        _installed.Where(a => !Session.ShouldHideApp(a) && IsAppUpdating(a)).ToList();
 
     // Live Deployment Progress Tracker
     private DeployJobState? _deployJob;
@@ -849,7 +885,8 @@
     {
         try
         {
-            _upgradableIds = await Api.GetUpgradableAppsAsync();
+            _upgradableMap = await Api.GetUpgradableAppsAsync();
+            if (UpdatingVisibleApps.Count > 0) StartUpdateWatcher();
             await InvokeAsync(StateHasChanged);
         }
         catch { }
@@ -859,12 +896,24 @@
     {
         _checkingUpdates = true;
         StateHasChanged();
-        _upgradableIds = await Api.GetUpgradableAppsAsync();
+        _upgradableMap = await Api.GetUpgradableAppsAsync();
         _checkingUpdates = false;
-        var count = UpgradableVisibleApps.Count;
-        _bannerMessage = count > 0
-            ? $"Found {count} app update(s) available!"
-            : "All installed apps are up to date.";
+
+        var readyCount = UpgradableVisibleApps.Count;
+        var updatingCount = UpdatingVisibleApps.Count;
+        if (updatingCount > 0)
+        {
+            StartUpdateWatcher();
+            _bannerMessage = $"{updatingCount} app(s) are currently updating in the background on CasaOS.";
+        }
+        else if (readyCount > 0)
+        {
+            _bannerMessage = $"Found {readyCount} app update(s) available!";
+        }
+        else
+        {
+            _bannerMessage = "All installed apps are up to date.";
+        }
     }
 
     private async Task UpdateSingleAppAsync(InstalledApp app)
@@ -875,8 +924,17 @@
         _bannerMessage = msg;
         if (ok)
         {
-            _upgradableIds.Remove(app.Name);
-            if (!string.IsNullOrWhiteSpace(app.StoreAppId)) _upgradableIds.Remove(app.StoreAppId);
+            if (_sessionIsDemo())
+            {
+                _upgradableMap.Remove(app.Name);
+                if (!string.IsNullOrWhiteSpace(app.StoreAppId)) _upgradableMap.Remove(app.StoreAppId);
+            }
+            else
+            {
+                _upgradableMap[app.Name] = "updating";
+                if (!string.IsNullOrWhiteSpace(app.StoreAppId)) _upgradableMap[app.StoreAppId] = "updating";
+                StartUpdateWatcher();
+            }
         }
         _busyApp = null;
     }
@@ -896,13 +954,55 @@
             if (ok)
             {
                 succeeded++;
-                _upgradableIds.Remove(app.Name);
-                if (!string.IsNullOrWhiteSpace(app.StoreAppId)) _upgradableIds.Remove(app.StoreAppId);
+                if (_sessionIsDemo())
+                {
+                    _upgradableMap.Remove(app.Name);
+                    if (!string.IsNullOrWhiteSpace(app.StoreAppId)) _upgradableMap.Remove(app.StoreAppId);
+                }
+                else
+                {
+                    _upgradableMap[app.Name] = "updating";
+                    if (!string.IsNullOrWhiteSpace(app.StoreAppId)) _upgradableMap[app.StoreAppId] = "updating";
+                }
             }
         }
         _busyApp = null;
         _updatingAll = false;
-        _bannerMessage = $"Triggered image updates for {succeeded} of {targets.Count} app(s).";
+        if (!_sessionIsDemo() && succeeded > 0) StartUpdateWatcher();
+        _bannerMessage = $"Started updates for {succeeded} of {targets.Count} app(s) — watching CasaOS progress...";
+    }
+
+    private bool _sessionIsDemo() => Session.IsDemoMode;
+
+    private void StartUpdateWatcher()
+    {
+        _updatePollCts?.Cancel();
+        _updatePollCts?.Dispose();
+        _updatePollCts = new CancellationTokenSource();
+        var ct = _updatePollCts.Token;
+
+        _ = Task.Run(async () =>
+        {
+            for (int i = 0; i < 40 && !ct.IsCancellationRequested; i++)
+            {
+                try { await Task.Delay(3000, ct); } catch (OperationCanceledException) { return; }
+                var latest = await Api.GetUpgradableAppsAsync();
+                var apps = await Api.GetInstalledAppsAsync();
+                await InvokeAsync(() =>
+                {
+                    _upgradableMap = latest;
+                    _installed = apps;
+                    if (UpdatingVisibleApps.Count == 0)
+                    {
+                        _bannerMessage = UpgradableVisibleApps.Count == 0
+                            ? "All app updates completed!"
+                            : "Background updates finished.";
+                        _updatePollCts?.Cancel();
+                    }
+                    StateHasChanged();
+                });
+            }
+        }, ct);
     }
 
     private async Task OpenStoreTabAsync()
@@ -1342,5 +1442,7 @@
     {
         _deployPollCts?.Cancel();
         _deployPollCts?.Dispose();
+        _updatePollCts?.Cancel();
+        _updatePollCts?.Dispose();
     }
 }

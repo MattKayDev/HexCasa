@@ -603,10 +603,13 @@ public class CasaOsApiClient
         }
     }
 
+    private static readonly HashSet<string> DemoUpdatedApps = new(StringComparer.OrdinalIgnoreCase);
+
     public async Task<(bool Ok, string Message)> UpdateAppImageAsync(string appName)
     {
         if (_session.IsDemoMode)
         {
+            DemoUpdatedApps.Add(appName);
             _session.AddNotification("App Image Updated", $"{appName} updated to latest image (Demo).", "success");
             return (true, $"{appName} updated to the latest image (Demo).");
         }
@@ -617,8 +620,8 @@ public class CasaOsApiClient
             var body = await resp.Content.ReadAsStringAsync();
             if (resp.IsSuccessStatusCode)
             {
-                _session.AddNotification("App Update Triggered", $"Updating image for {appName}.", "success");
-                return (true, $"Image update initiated for {appName}.");
+                _session.AddNotification("App Update Triggered", $"CasaOS is pulling the latest image for {appName}.", "info");
+                return (true, $"Update started for {appName} — CasaOS is pulling the new image in the background.");
             }
             return (false, ExtractMessage(body) ?? $"Update failed (HTTP {(int)resp.StatusCode})");
         }
@@ -628,13 +631,14 @@ public class CasaOsApiClient
         }
     }
 
-    public async Task<HashSet<string>> GetUpgradableAppsAsync()
+    // Returns map of appId -> status ("idle" = update ready, "updating" = CasaOS is currently pulling/recreating)
+    public async Task<Dictionary<string, string>> GetUpgradableAppsAsync()
     {
-        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (_session.IsDemoMode)
         {
-            result.Add("plex");
-            result.Add("immich");
+            if (!DemoUpdatedApps.Contains("plex")) result["plex"] = "idle";
+            if (!DemoUpdatedApps.Contains("immich")) result["immich"] = "idle";
             return result;
         }
 
@@ -652,11 +656,15 @@ public class CasaOsApiClient
                 foreach (var item in data.EnumerateArray())
                 {
                     if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
-                        result.Add(item.GetString()!);
+                    {
+                        result[item.GetString()!] = "idle";
+                    }
                     else if (item.ValueKind == JsonValueKind.Object)
                     {
-                        var id = GetString(item, "name", "store_app_id", "id");
-                        if (!string.IsNullOrWhiteSpace(id)) result.Add(id);
+                        var id = GetString(item, "store_app_id", "name", "id");
+                        var status = GetString(item, "status");
+                        if (string.IsNullOrWhiteSpace(status)) status = "idle";
+                        if (!string.IsNullOrWhiteSpace(id)) result[id] = status;
                     }
                 }
             }
@@ -665,7 +673,7 @@ public class CasaOsApiClient
                 foreach (var prop in data.EnumerateObject())
                 {
                     if (!string.IsNullOrWhiteSpace(prop.Name))
-                        result.Add(prop.Name);
+                        result[prop.Name] = "idle";
                 }
             }
         }
