@@ -2,6 +2,7 @@
 @inject CasaOsSessionState Session
 @inject ISystemBackend Api
 @inject SshDriveControlService Ssh
+@inject StoragePoolService Pools
 @inject NavigationManager Nav
 
 @if (!Session.Permissions.IsAdmin && !Session.Permissions.CanAccessStorage)
@@ -21,6 +22,8 @@
         </div>
         <div style="display:flex; gap:10px; flex-wrap:wrap;">
             <button class="btn" @onclick="LoadAsync" disabled="@_loading">@(_loading ? "Scanning..." : "Refresh")</button>
+            <button class="btn" @onclick="OpenImportModal">↓ Import Disk / Pool</button>
+            <button class="btn" @onclick="OpenPoolWizard">+ Create Pool</button>
             <button class="btn btn-primary" @onclick="OpenMountModal">+ Mount Share (/mnt/)</button>
         </div>
     </div>
@@ -156,18 +159,112 @@
         }
     </div>
 
-    @* Storage Pools / Volumes *@
+    @* Storage Pools / Volumes (CasaOS + MergerFS + ZFS + Zero-Wipe Import) *@
     <div class="hex-card">
-        <div class="hex-card-header">
+        <div class="hex-card-header" style="flex-wrap:wrap;">
             <div>
                 <h2 class="hex-card-title">Storage Pools &amp; Volumes</h2>
-                <p class="hex-card-subtitle">@_volumes.Count active local volume(s) from CasaOS <span class="mono">/v1/storage</span></p>
+                <p class="hex-card-subtitle">
+                    @_volumes.Count local volume(s)
+                    @if (_poolOverview.MergerFsPools.Count > 0) { <span> • @_poolOverview.MergerFsPools.Count MergerFS pool(s)</span> }
+                    @if (_poolOverview.ZfsPools.Count > 0) { <span> • @_poolOverview.ZfsPools.Count ZFS pool(s)</span> }
+                </p>
             </div>
-            @if (!Session.HideTbdFeatures)
-            {
-                <button class="btn btn-sm" @onclick="() => _showWizardTbd = true">+ Create Pool <span class="badge-tbd" style="margin-left:4px;">TBD</span></button>
-            }
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button class="btn btn-sm" @onclick="OpenImportModal">
+                    ↓ Import Disks / ZFS
+                    @if (TotalImportableCount > 0)
+                    {
+                        <span class="badge badge-purple" style="margin-left:4px;">@TotalImportableCount</span>
+                    }
+                </button>
+                <button class="btn btn-sm btn-primary" @onclick="OpenPoolWizard">+ Create Pool (MergerFS / ZFS)</button>
+            </div>
         </div>
+
+        @if (TotalImportableCount > 0)
+        {
+            <div style="padding:12px 15px; border-radius:11px; background:var(--accent-dim); border:1px solid var(--border-strong); margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; font-size:13px;">
+                <span>
+                    <strong>@TotalImportableCount existing disk/pool item(s) detected</strong> from another machine or unmounted drive — ready to import <strong>without wiping data</strong>.
+                </span>
+                <button class="btn btn-sm btn-primary" @onclick="OpenImportModal">Review &amp; Import →</button>
+            </div>
+        }
+
+        @* Active MergerFS & ZFS Pools *@
+        @if (_poolOverview.MergerFsPools.Count > 0 || _poolOverview.ZfsPools.Count > 0)
+        {
+            <div class="hex-grid-2" style="margin-bottom:16px;">
+                @foreach (var mp in _poolOverview.MergerFsPools)
+                {
+                    <div style="padding:16px; border-radius:13px; background:var(--bg-surface-2); border:1px solid var(--border-strong); display:flex; flex-direction:column; gap:10px;">
+                        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+                            <div>
+                                <div style="font-weight:600; font-size:14.5px;">@mp.Name</div>
+                                <div class="mono" style="font-size:11.5px; color:var(--text-muted); margin-top:2px;">@mp.MountPoint</div>
+                            </div>
+                            <div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+                                <span class="badge badge-purple">MergerFS</span>
+                                <span class="badge @(mp.PersistedInFstab ? "badge-green" : "badge-amber")">@(mp.PersistedInFstab ? "Persistent" : "This Boot")</span>
+                            </div>
+                        </div>
+                        <div class="mono" style="font-size:11.5px; color:var(--text-secondary); word-break:break-all;">
+                            Branches: @string.Join(" + ", mp.SourceBranches)
+                        </div>
+                        @if (mp.TotalBytes > 0)
+                        {
+                            <div class="hex-bar-track" style="height:9px;">
+                                <div class="hex-bar-fill @(mp.UsedPercent >= 85 ? "danger" : mp.UsedPercent >= 70 ? "warn" : "")"
+                                     style="width:@(Math.Clamp(mp.UsedPercent, 0, 100).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture))%"></div>
+                            </div>
+                            <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--text-secondary);" class="mono">
+                                <span>Used: @FormatHelpers.FormatBytes(mp.UsedBytes) (@mp.UsedPercent%)</span>
+                                <span style="color:var(--green);">Free: @FormatHelpers.FormatBytes(mp.AvailBytes)</span>
+                                <span>Total: @FormatHelpers.FormatBytes(mp.TotalBytes)</span>
+                            </div>
+                        }
+                        <div style="display:flex; justify-content:space-between; gap:8px; padding-top:8px; border-top:1px solid var(--border-subtle);">
+                            <a class="btn btn-sm" href="@($"/files?path={Uri.EscapeDataString(mp.MountPoint)}")">Browse Files</a>
+                            <button class="btn btn-sm btn-danger" disabled="@_poolBusy" @onclick="() => RemoveMergerFsPoolAsync(mp.MountPoint)">Remove Pool</button>
+                        </div>
+                    </div>
+                }
+
+                @foreach (var zp in _poolOverview.ZfsPools)
+                {
+                    <div style="padding:16px; border-radius:13px; background:var(--bg-surface-2); border:1px solid var(--border-strong); display:flex; flex-direction:column; gap:10px;">
+                        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+                            <div>
+                                <div style="font-weight:600; font-size:14.5px;">@zp.Name</div>
+                                <div class="mono" style="font-size:11.5px; color:var(--text-muted); margin-top:2px;">@(string.IsNullOrWhiteSpace(zp.MountPoint) ? $"/{zp.Name}" : zp.MountPoint)</div>
+                            </div>
+                            <div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+                                <span class="badge badge-teal">ZFS</span>
+                                <span class="badge @(zp.Health == "ONLINE" ? "badge-green" : "badge-amber")">@zp.Health</span>
+                            </div>
+                        </div>
+                        <div class="hex-bar-track" style="height:9px;">
+                            <div class="hex-bar-fill @(zp.CapacityPercent >= 85 ? "danger" : zp.CapacityPercent >= 70 ? "warn" : "")"
+                                 style="width:@(Math.Clamp(zp.CapacityPercent, 0, 100).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture))%"></div>
+                        </div>
+                        <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--text-secondary);" class="mono">
+                            <span>Used: @FormatHelpers.FormatBytes(zp.AllocBytes) (@zp.CapacityPercent%)</span>
+                            <span style="color:var(--green);">Free: @FormatHelpers.FormatBytes(zp.FreeBytes)</span>
+                            <span>Total: @FormatHelpers.FormatBytes(zp.SizeBytes)</span>
+                        </div>
+                        <div style="display:flex; justify-content:space-between; gap:6px; flex-wrap:wrap; padding-top:8px; border-top:1px solid var(--border-subtle);">
+                            <div style="display:flex; gap:6px;">
+                                <a class="btn btn-sm" href="@($"/files?path={Uri.EscapeDataString(string.IsNullOrWhiteSpace(zp.MountPoint) ? $"/{zp.Name}" : zp.MountPoint)}")">Browse</a>
+                                <button class="btn btn-sm" @onclick="() => ViewZfsStatusAsync(zp.Name)">Status</button>
+                                <button class="btn btn-sm" disabled="@_poolBusy" @onclick="() => ScrubZfsPoolAsync(zp.Name)">Scrub</button>
+                            </div>
+                            <button class="btn btn-sm btn-danger" disabled="@_poolBusy" @onclick="() => ExportZfsPoolAsync(zp.Name)" title="Safely export pool to move drives to another machine">Export</button>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
 
         @if (_volumes.Count == 0)
         {
@@ -734,22 +831,321 @@
     </div>
 }
 
-@if (_showWizardTbd)
+@* Guided Storage Pool Wizard Modal (MergerFS + ZFS) *@
+@if (_showPoolWizard)
 {
-    <div class="hex-overlay" @onclick="() => _showWizardTbd = false">
-        <div class="hex-modal" style="max-width:480px;" @onclick:stopPropagation="true">
-            <div style="padding:22px 24px;">
-                <div style="display:flex; align-items:center; gap:10px; margin-bottom:10px;">
-                    <h3 style="margin:0; font-size:16px;">Create Storage Pool</h3>
-                    <span class="badge-tbd">TBD</span>
+    <div class="hex-overlay" @onclick="() => _showPoolWizard = false">
+        <div class="hex-modal" style="max-width:660px; width:94%;" @onclick:stopPropagation="true">
+            <div style="padding:18px 22px; border-bottom:1px solid var(--border-subtle); display:flex; align-items:center; justify-content:space-between;">
+                <div>
+                    <strong style="font-size:16px;">Guided Storage Pool Wizard</strong>
+                    <div style="font-size:12px; color:var(--text-muted);">Combine drives with MergerFS (keep data) or ZFS (Mirror / RAIDZ)</div>
                 </div>
-                <p style="margin:0 0 18px; font-size:13px; color:var(--text-secondary); line-height:1.55;">
-                    The HexOS-style guided pool creation wizard (MergerFS / formatting unallocated disks) is planned as a TBD module. For now, you can format or merge new drives safely in CasaOS Expert Mode.
-                </p>
-                <div style="display:flex; justify-content:flex-end; gap:10px;">
-                    <a class="btn" href="@Session.ServerUrl" target="_blank" rel="noopener noreferrer">Open CasaOS</a>
-                    <button class="btn btn-primary" @onclick="() => _showWizardTbd = false">Got It</button>
+                <button class="btn btn-sm btn-ghost" @onclick="() => _showPoolWizard = false">Close</button>
+            </div>
+
+            <div style="padding:12px 22px; border-bottom:1px solid var(--border-subtle); background:var(--bg-surface-2);">
+                <div class="tabs">
+                    <button class="tab-btn @(_poolWizardTab == "mergerfs" ? "active" : "")" @onclick='() => _poolWizardTab = "mergerfs"'>
+                        MergerFS (Keep Data)
+                    </button>
+                    <button class="tab-btn @(_poolWizardTab == "zfs" ? "active" : "")" @onclick='() => _poolWizardTab = "zfs"'>
+                        ZFS Pool (Mirror / RAIDZ)
+                    </button>
                 </div>
+            </div>
+
+            <div style="padding:18px 22px; overflow-y:auto; flex:1; display:flex; flex-direction:column; gap:14px;">
+                @if (!Session.IsDemoMode && !Ssh.IsConnected)
+                {
+                    <div style="padding:12px 14px; border-radius:10px; background:var(--amber-dim); border:1px solid rgba(245,158,11,0.35); color:var(--amber); font-size:12.5px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+                        <span>Connect the <strong>SSH Drive Bridge</strong> first to create MergerFS or ZFS pools on the host.</span>
+                        <button class="btn btn-sm btn-primary" @onclick="() => { _showPoolWizard = false; OpenSshModal(); }">Connect SSH</button>
+                    </div>
+                }
+
+                @if (_poolWizardTab == "mergerfs")
+                {
+                    @if ((Ssh.IsConnected || Session.IsDemoMode) && !_poolOverview.MergerFsInstalled)
+                    {
+                        <div style="padding:12px 14px; border-radius:10px; background:var(--amber-dim); color:var(--amber); font-size:12.5px; display:flex; justify-content:space-between; align-items:center; gap:10px;">
+                            <span><strong>mergerfs</strong> is not installed on the host yet.</span>
+                            <button class="btn btn-sm btn-primary" disabled="@_poolBusy" @onclick='() => InstallPoolToolAsync("mergerfs")'>Install mergerfs</button>
+                        </div>
+                    }
+
+                    <div style="padding:11px 14px; border-radius:10px; background:var(--green-dim); color:var(--green); font-size:12.5px;">
+                        <strong>Non-Destructive:</strong> MergerFS pools existing mounted folders without formatting or wiping data, and lets individual HDDs stay spun down when idle.
+                    </div>
+
+                    <div class="hex-grid-2">
+                        <div>
+                            <label class="hex-label">Pool Name (mounts at /mnt/&lt;name&gt;)</label>
+                            <input class="hex-input mono" @bind="_mfsPoolName" @bind:event="oninput" placeholder="MediaPool" />
+                        </div>
+                        <div>
+                            <label class="hex-label">File Placement Policy</label>
+                            <select class="hex-input" @bind="_mfsPolicy">
+                                <option value="mfs">Most Free Space (mfs — Recommended)</option>
+                                <option value="epmfs">Existing Path, Most Free (epmfs)</option>
+                                <option value="lfs">Least Free Space (lfs)</option>
+                                <option value="ff">First Found (ff)</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="hex-label">Select 2+ Mounted Directories to Pool</label>
+                        <div style="display:flex; flex-direction:column; gap:6px; max-height:170px; overflow-y:auto; padding:8px; border-radius:10px; background:var(--bg-surface-2); border:1px solid var(--border-subtle);">
+                            @foreach (var mp in _mounts.Where(m => m.MountPoint != "/").Select(m => m.MountPoint).Distinct())
+                            {
+                                var checkedBranch = _mfsSelectedBranches.Contains(mp);
+                                <label style="display:flex; align-items:center; gap:8px; font-size:13px; cursor:pointer;">
+                                    <input type="checkbox" checked="@checkedBranch" @onchange="() => ToggleMfsBranch(mp)" />
+                                    <span class="mono">@mp</span>
+                                </label>
+                            }
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="hex-label">Optional Extra Paths (comma-separated, e.g. /mnt/Disk1,/mnt/Disk2)</label>
+                        <input class="hex-input mono" @bind="_mfsCustomBranches" @bind:event="oninput" placeholder="/mnt/Disk1, /mnt/Disk2" />
+                    </div>
+
+                    <label style="display:flex; align-items:center; gap:8px; font-size:13px; color:var(--text-secondary);">
+                        <input type="checkbox" @bind="_mfsPersistFstab" />
+                        Persist across reboots in <span class="mono">/etc/fstab</span> (with <span class="mono">nofail</span>)
+                    </label>
+                }
+                else
+                {
+                    @if ((Ssh.IsConnected || Session.IsDemoMode) && !_poolOverview.ZfsInstalled)
+                    {
+                        <div style="padding:12px 14px; border-radius:10px; background:var(--amber-dim); color:var(--amber); font-size:12.5px; display:flex; justify-content:space-between; align-items:center; gap:10px;">
+                            <span><strong>zfsutils-linux</strong> is not installed on the host yet.</span>
+                            <button class="btn btn-sm btn-primary" disabled="@_poolBusy" @onclick='() => InstallPoolToolAsync("zfsutils-linux")'>Install ZFS</button>
+                        </div>
+                    }
+
+                    <div style="padding:11px 14px; border-radius:10px; background:var(--red-dim); color:#f87171; font-size:12.5px;">
+                        <strong>Destructive Action:</strong> Creating a new ZFS pool formats the selected drives. If your drives already have a ZFS pool from another machine, use <strong>Import Disks / ZFS</strong> instead!
+                    </div>
+
+                    <div class="hex-grid-2">
+                        <div>
+                            <label class="hex-label">ZFS Pool Name (mounts at /mnt/&lt;name&gt;)</label>
+                            <input class="hex-input mono" @bind="_zfsPoolName" @bind:event="oninput" placeholder="vault" />
+                        </div>
+                        <div>
+                            <label class="hex-label">RAID Layout</label>
+                            <select class="hex-input" @bind="_zfsLayout">
+                                <option value="mirror">Mirror (2+ drives — best for 2×16TB)</option>
+                                <option value="raidz">RAIDZ1 (3+ drives — 1 drive fault tolerance)</option>
+                                <option value="raidz2">RAIDZ2 (4+ drives — 2 drive fault tolerance)</option>
+                                <option value="stripe">Stripe (1+ drives — no redundancy)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="hex-label">Compression</label>
+                            <select class="hex-input" @bind="_zfsCompression">
+                                <option value="lz4">LZ4 (Recommended — fast &amp; light)</option>
+                                <option value="zstd">ZSTD (Higher compression)</option>
+                                <option value="off">Off</option>
+                            </select>
+                        </div>
+                        <div style="display:flex; align-items:flex-end; padding-bottom:6px;">
+                            <label style="display:flex; align-items:center; gap:8px; font-size:13px; color:var(--text-secondary);">
+                                <input type="checkbox" @bind="_zfsAtimeOff" />
+                                Disable atime (helps HDD spindown)
+                            </label>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="hex-label">Select Physical Drives (bound via /dev/disk/by-id)</label>
+                        <div style="display:flex; flex-direction:column; gap:6px; max-height:160px; overflow-y:auto; padding:8px; border-radius:10px; background:var(--bg-surface-2); border:1px solid var(--border-subtle);">
+                            @foreach (var d in _disks)
+                            {
+                                var devChecked = _zfsSelectedDrives.Contains(d.Path);
+                                <label style="display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:13px; cursor:pointer;">
+                                    <span style="display:flex; align-items:center; gap:8px;">
+                                        <input type="checkbox" checked="@devChecked" @onchange="() => ToggleZfsDrive(d.Path)" />
+                                        <span class="mono">@d.Path</span>
+                                        <span style="color:var(--text-secondary);">@d.Model</span>
+                                    </span>
+                                    <span class="mono" style="font-size:12px; color:var(--text-muted);">@FormatHelpers.FormatBytes(d.Size)</span>
+                                </label>
+                            }
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="hex-label">Type <span class="mono">DESTROY</span> to confirm formatting the selected drive(s)</label>
+                        <input class="hex-input mono" @bind="_zfsConfirmText" @bind:event="oninput" placeholder="DESTROY" />
+                    </div>
+                }
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(_poolModalMsg))
+            {
+                <div style="padding:10px 22px; border-top:1px solid var(--border-subtle); background:@(_poolModalError ? "var(--red-dim)" : "var(--green-dim)"); color:@(_poolModalError ? "#f87171" : "var(--green)"); font-size:12.5px;">
+                    @_poolModalMsg
+                </div>
+            }
+
+            <div style="padding:14px 22px; border-top:1px solid var(--border-subtle); display:flex; justify-content:flex-end; gap:10px; background:var(--bg-surface-2);">
+                <button class="btn" @onclick="() => _showPoolWizard = false">Cancel</button>
+                @if (_poolWizardTab == "mergerfs")
+                {
+                    <button class="btn btn-primary" disabled="@_poolBusy" @onclick="CreateMergerFsPoolAsync">
+                        @(_poolBusy ? "Creating..." : "Create MergerFS Pool")
+                    </button>
+                }
+                else
+                {
+                    <button class="btn btn-danger" disabled="@(_poolBusy || !string.Equals(_zfsConfirmText.Trim(), "DESTROY", StringComparison.Ordinal))" @onclick="CreateZfsPoolAsync">
+                        @(_poolBusy ? "Creating ZFS Pool..." : "Format & Create ZFS Pool")
+                    </button>
+                }
+            </div>
+        </div>
+    </div>
+}
+
+@* Zero-Wipe Import Existing Disks & Foreign ZFS Pools Modal *@
+@if (_showImportModal)
+{
+    <div class="hex-overlay" @onclick="() => _showImportModal = false">
+        <div class="hex-modal" style="max-width:680px; width:94%;" @onclick:stopPropagation="true">
+            <div style="padding:18px 22px; border-bottom:1px solid var(--border-subtle); display:flex; align-items:center; justify-content:space-between;">
+                <div>
+                    <strong style="font-size:16px;">Import Existing Disks &amp; ZFS Pools</strong>
+                    <div style="font-size:12px; color:var(--text-muted);">Bring drives from another PC, TrueNAS, or HexOS without wiping data</div>
+                </div>
+                <button class="btn btn-sm btn-ghost" @onclick="() => _showImportModal = false">Close</button>
+            </div>
+
+            <div style="padding:18px 22px; overflow-y:auto; flex:1; display:flex; flex-direction:column; gap:18px;">
+                @if (!Session.IsDemoMode && !Ssh.IsConnected)
+                {
+                    <div style="padding:12px 14px; border-radius:10px; background:var(--amber-dim); color:var(--amber); font-size:12.5px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+                        <span>Connect the <strong>SSH Drive Bridge</strong> to scan plugged-in drives and foreign ZFS pools.</span>
+                        <button class="btn btn-sm btn-primary" @onclick="() => { _showImportModal = false; OpenSshModal(); }">Connect SSH</button>
+                    </div>
+                }
+                else
+                {
+                    @* Standard Filesystem Partitions *@
+                    <div>
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                            <strong style="font-size:14px;">Unmounted Disks with Existing Filesystems</strong>
+                            <span class="badge badge-green">Zero-Wipe Mount</span>
+                        </div>
+                        @if (_poolOverview.ImportablePartitions.Count == 0)
+                        {
+                            <div style="padding:14px; border-radius:10px; background:var(--bg-surface-2); font-size:12.5px; color:var(--text-muted);">
+                                No unmounted ext4 / xfs / ntfs / exfat / btrfs partitions detected.
+                            </div>
+                        }
+                        else
+                        {
+                            <div style="display:flex; flex-direction:column; gap:10px;">
+                                @foreach (var part in _poolOverview.ImportablePartitions)
+                                {
+                                    <div style="padding:14px; border-radius:12px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); display:flex; flex-direction:column; gap:10px;">
+                                        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                                            <div>
+                                                <strong class="mono">@part.DevicePath</strong>
+                                                <span style="margin-left:8px; font-size:13px;">@part.Label</span>
+                                                <div style="font-size:11.5px; color:var(--text-muted); margin-top:2px;">@part.DiskModel • @FormatHelpers.FormatBytes(part.SizeBytes)</div>
+                                            </div>
+                                            <span class="badge badge-blue mono">@part.FsType.ToUpperInvariant()</span>
+                                        </div>
+                                        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+                                            <input class="hex-input mono" style="flex:1; min-width:180px;" @bind="part.SuggestedMountPoint" placeholder="/mnt/ImportedDrive" />
+                                            <label style="display:flex; align-items:center; gap:6px; font-size:12px; color:var(--text-secondary);">
+                                                <input type="checkbox" @bind="_importPersistFstab" />
+                                                Persist (fstab)
+                                            </label>
+                                            <button class="btn btn-sm btn-primary" disabled="@_poolBusy" @onclick="() => ImportPartitionAsync(part)">
+                                                Import &amp; Mount
+                                            </button>
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+
+                    @* Foreign / Exported ZFS Pools *@
+                    <div>
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                            <strong style="font-size:14px;">Discoverable Foreign ZFS Pools (<span class="mono">zpool import</span>)</strong>
+                            <span class="badge badge-teal">TrueNAS / HexOS / Linux</span>
+                        </div>
+                        @if (!_poolOverview.ZfsInstalled)
+                        {
+                            <div style="padding:14px; border-radius:10px; background:var(--bg-surface-2); font-size:12.5px; color:var(--text-muted); display:flex; justify-content:space-between; align-items:center; gap:10px;">
+                                <span>Install <strong>zfsutils-linux</strong> to discover and import ZFS pools from other machines.</span>
+                                <button class="btn btn-sm btn-primary" disabled="@_poolBusy" @onclick='() => InstallPoolToolAsync("zfsutils-linux")'>Install ZFS</button>
+                            </div>
+                        }
+                        else if (_poolOverview.ImportableZfsPools.Count == 0)
+                        {
+                            <div style="padding:14px; border-radius:10px; background:var(--bg-surface-2); font-size:12.5px; color:var(--text-muted);">
+                                No foreign or exported ZFS pools found on connected drives.
+                            </div>
+                        }
+                        else
+                        {
+                            <div style="display:flex; flex-direction:column; gap:10px;">
+                                @foreach (var zp in _poolOverview.ImportableZfsPools)
+                                {
+                                    <div style="padding:14px; border-radius:12px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); display:flex; flex-direction:column; gap:10px;">
+                                        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                                            <div>
+                                                <strong style="font-size:14.5px;">@zp.PoolName</strong>
+                                                <span class="mono" style="font-size:11.5px; color:var(--text-muted); margin-left:8px;">ID: @zp.PoolId</span>
+                                            </div>
+                                            <div style="display:flex; gap:8px; align-items:center;">
+                                                <span class="badge @(zp.State == "ONLINE" ? "badge-green" : "badge-amber")">@zp.State</span>
+                                                <button class="btn btn-sm btn-primary" disabled="@_poolBusy" @onclick="() => ImportZfsPoolAsync(zp.PoolName)">
+                                                    Import ZFS Pool
+                                                </button>
+                                            </div>
+                                        </div>
+                                        @if (!string.IsNullOrWhiteSpace(zp.RawStatus))
+                                        {
+                                            <pre class="hex-code-block" style="max-height:130px; margin:0; font-size:11px;">@zp.RawStatus</pre>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+
+            <div style="padding:14px 22px; border-top:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center; background:var(--bg-surface-2);">
+                <button class="btn btn-sm" disabled="@_poolBusy" @onclick="RefreshPoolsAsync">Rescan Drives</button>
+                <button class="btn btn-primary btn-sm" @onclick="() => _showImportModal = false">Done</button>
+            </div>
+        </div>
+    </div>
+}
+
+@* ZFS Status Output Modal *@
+@if (!string.IsNullOrWhiteSpace(_zfsStatusPoolName))
+{
+    <div class="hex-overlay" @onclick="() => _zfsStatusPoolName = null">
+        <div class="hex-modal" style="max-width:640px; width:94%;" @onclick:stopPropagation="true">
+            <div style="padding:16px 22px; border-bottom:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center;">
+                <strong>ZFS Pool Status: @_zfsStatusPoolName</strong>
+                <button class="btn btn-sm btn-ghost" @onclick="() => _zfsStatusPoolName = null">Close</button>
+            </div>
+            <div style="padding:18px 22px;">
+                <pre class="hex-code-block" style="max-height:380px; margin:0;">@_zfsStatusText</pre>
             </div>
         </div>
     </div>
@@ -761,7 +1157,34 @@
     private List<DiskDrive> _disks = new();
     private string _mountFilter = "all";
     private bool _loading;
-    private bool _showWizardTbd;
+
+    // Storage Pools (MergerFS + ZFS) & Zero-Wipe Import state
+    private StoragePoolOverview _poolOverview = new();
+    private bool _showPoolWizard;
+    private string _poolWizardTab = "mergerfs";
+    private bool _poolBusy;
+    private string? _poolModalMsg;
+    private bool _poolModalError;
+
+    private string _mfsPoolName = "MediaPool";
+    private string _mfsPolicy = "mfs";
+    private bool _mfsPersistFstab = true;
+    private readonly HashSet<string> _mfsSelectedBranches = new(StringComparer.OrdinalIgnoreCase);
+    private string _mfsCustomBranches = "";
+
+    private string _zfsPoolName = "vault";
+    private string _zfsLayout = "mirror";
+    private string _zfsCompression = "lz4";
+    private bool _zfsAtimeOff = true;
+    private readonly HashSet<string> _zfsSelectedDrives = new(StringComparer.OrdinalIgnoreCase);
+    private string _zfsConfirmText = "";
+
+    private bool _showImportModal;
+    private bool _importPersistFstab = true;
+    private string? _zfsStatusPoolName;
+    private string _zfsStatusText = "";
+
+    private int TotalImportableCount => _poolOverview.ImportablePartitions.Count + _poolOverview.ImportableZfsPools.Count;
 
     private bool _showMountModal;
     private MountRequest _mountForm = new();
@@ -832,7 +1255,155 @@
             _persistedHdparmDrives = await Ssh.GetPersistedHdparmDrivesAsync();
             _fstabMounts = await Ssh.GetFstabMountPointsAsync();
         }
+        if (Ssh.IsConnected || Session.IsDemoMode)
+        {
+            _poolOverview = await Pools.GetOverviewAsync();
+        }
         _loading = false;
+    }
+
+    private async Task RefreshPoolsAsync()
+    {
+        _poolBusy = true;
+        _poolOverview = await Pools.GetOverviewAsync();
+        _poolBusy = false;
+    }
+
+    private async Task OpenPoolWizard()
+    {
+        _poolModalMsg = null;
+        _poolModalError = false;
+        _zfsConfirmText = "";
+        _showPoolWizard = true;
+        if (Ssh.IsConnected || Session.IsDemoMode)
+            _poolOverview = await Pools.GetOverviewAsync();
+    }
+
+    private async Task OpenImportModal()
+    {
+        _showImportModal = true;
+        if (Ssh.IsConnected || Session.IsDemoMode)
+            _poolOverview = await Pools.GetOverviewAsync();
+    }
+
+    private void ToggleMfsBranch(string mp)
+    {
+        if (!_mfsSelectedBranches.Add(mp)) _mfsSelectedBranches.Remove(mp);
+    }
+
+    private void ToggleZfsDrive(string dev)
+    {
+        if (!_zfsSelectedDrives.Add(dev)) _zfsSelectedDrives.Remove(dev);
+    }
+
+    private async Task InstallPoolToolAsync(string pkg)
+    {
+        _poolBusy = true;
+        _poolModalMsg = $"Installing {pkg}...";
+        _poolModalError = false;
+        StateHasChanged();
+        var (ok, msg) = await Pools.InstallPackageAsync(pkg);
+        _poolModalMsg = msg;
+        _poolModalError = !ok;
+        _bannerMsg = msg;
+        _bannerError = !ok;
+        _poolOverview = await Pools.GetOverviewAsync();
+        _poolBusy = false;
+    }
+
+    private async Task CreateMergerFsPoolAsync()
+    {
+        _poolBusy = true;
+        _poolModalMsg = null;
+        var branches = _mfsSelectedBranches.ToList();
+        if (!string.IsNullOrWhiteSpace(_mfsCustomBranches))
+            branches.AddRange(_mfsCustomBranches.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+
+        var (ok, msg) = await Pools.CreateMergerFsPoolAsync(_mfsPoolName, branches, _mfsPolicy, _mfsPersistFstab);
+        _poolModalMsg = msg;
+        _poolModalError = !ok;
+        _poolBusy = false;
+        if (ok)
+        {
+            _bannerMsg = msg;
+            _bannerError = false;
+            _showPoolWizard = false;
+            await LoadAsync();
+        }
+    }
+
+    private async Task RemoveMergerFsPoolAsync(string mountPoint)
+    {
+        _poolBusy = true;
+        var (ok, msg) = await Pools.RemoveMergerFsPoolAsync(mountPoint);
+        _bannerMsg = msg;
+        _bannerError = !ok;
+        _poolBusy = false;
+        await LoadAsync();
+    }
+
+    private async Task CreateZfsPoolAsync()
+    {
+        _poolBusy = true;
+        _poolModalMsg = null;
+        var (ok, msg) = await Pools.CreateZfsPoolAsync(_zfsPoolName, _zfsLayout, _zfsSelectedDrives.ToList(), _zfsCompression, _zfsAtimeOff);
+        _poolModalMsg = msg;
+        _poolModalError = !ok;
+        _poolBusy = false;
+        if (ok)
+        {
+            _bannerMsg = msg;
+            _bannerError = false;
+            _showPoolWizard = false;
+            await LoadAsync();
+        }
+    }
+
+    private async Task ViewZfsStatusAsync(string poolName)
+    {
+        _zfsStatusPoolName = poolName;
+        _zfsStatusText = "Loading zpool status...";
+        StateHasChanged();
+        _zfsStatusText = await Pools.GetZfsPoolStatusAsync(poolName);
+    }
+
+    private async Task ScrubZfsPoolAsync(string poolName)
+    {
+        _poolBusy = true;
+        var (ok, msg) = await Pools.ScrubZfsPoolAsync(poolName);
+        _bannerMsg = msg;
+        _bannerError = !ok;
+        _poolBusy = false;
+    }
+
+    private async Task ExportZfsPoolAsync(string poolName)
+    {
+        _poolBusy = true;
+        var (ok, msg) = await Pools.ExportZfsPoolAsync(poolName);
+        _bannerMsg = msg;
+        _bannerError = !ok;
+        _poolBusy = false;
+        await LoadAsync();
+    }
+
+    private async Task ImportPartitionAsync(ImportableDiskPartition part)
+    {
+        _poolBusy = true;
+        var (ok, msg) = await Pools.ImportDiskPartitionAsync(part, part.SuggestedMountPoint, _importPersistFstab);
+        _bannerMsg = msg;
+        _bannerError = !ok;
+        _poolBusy = false;
+        await LoadAsync();
+    }
+
+    private async Task ImportZfsPoolAsync(string poolName)
+    {
+        _poolBusy = true;
+        var (ok, msg) = await Pools.ImportZfsPoolAsync(poolName, $"/mnt/{poolName}");
+        _bannerMsg = msg;
+        _bannerError = !ok;
+        _poolBusy = false;
+        await LoadAsync();
     }
 
     private void OpenMountModal()

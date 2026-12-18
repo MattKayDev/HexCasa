@@ -130,7 +130,7 @@ public class SshDriveControlService : IDisposable
         OnChange?.Invoke();
     }
 
-    private async Task<(bool Ok, string Output, string Error)> RunSudoCommandAsync(string command)
+    internal async Task<(bool Ok, string Output, string Error)> RunSudoCommandAsync(string command)
     {
         if (!IsConnected)
             return (false, string.Empty, "SSH Drive Bridge is not connected.");
