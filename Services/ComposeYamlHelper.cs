@@ -203,11 +203,16 @@ public static class ComposeYamlHelper
         if (stream.Documents.Count == 0 || stream.Documents[0].RootNode is not YamlMappingNode root)
             return originalYaml;
 
-        // Update x-casaos WebUI port/index if present
+        // Update x-casaos WebUI port/index if present (CasaOS requires port_map as a quoted string!)
         if (TryGetMap(root, "x-casaos", out var xCasa))
         {
             if (!string.IsNullOrWhiteSpace(settings.WebUiPort))
-                SetScalar(xCasa, "port_map", settings.WebUiPort.Trim());
+            {
+                xCasa.Children[new YamlScalarNode("port_map")] = new YamlScalarNode(settings.WebUiPort.Trim())
+                {
+                    Style = YamlDotNet.Core.ScalarStyle.DoubleQuoted
+                };
+            }
             if (!string.IsNullOrWhiteSpace(settings.WebUiIndex))
                 SetScalar(xCasa, "index", settings.WebUiIndex.Trim());
         }
