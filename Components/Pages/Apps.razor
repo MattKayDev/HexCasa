@@ -861,6 +861,7 @@
 
     protected override async Task OnInitializedAsync()
     {
+        _statusFilter = Session.DefaultAppsFilter;
         if (!Session.IsAuthenticated) return;
         await LoadInstalledAsync();
 

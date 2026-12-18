@@ -130,6 +130,17 @@
 
                     <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; padding-top:12px; border-top:1px solid var(--border-subtle);">
                         <div>
+                            <div style="font-size:13.5px; font-weight:500;">Default Apps View</div>
+                            <div style="font-size:12px; color:var(--text-secondary);">Show all apps or only running apps when opening Apps (All / Stopped filters remain available)</div>
+                        </div>
+                        <select class="hex-input" style="width:140px;" value="@Session.DefaultAppsFilter" @onchange="OnDefaultAppsFilterChangedAsync">
+                            <option value="All">All Apps</option>
+                            <option value="Running">Running Only</option>
+                        </select>
+                    </div>
+
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; padding-top:12px; border-top:1px solid var(--border-subtle);">
+                        <div>
                             <div style="font-size:13.5px; font-weight:500;">Hide HexCasa from Apps List</div>
                             <div style="font-size:12px; color:var(--text-secondary);">Hides the HexCasa container inside HexCasa only (stays visible in native CasaOS)</div>
                         </div>
@@ -802,6 +813,13 @@
         var (ok, msg) = UserStore.DeleteUser(u.Id);
         SetBanner(msg, !ok);
         _users = UserStore.GetAllUsers();
+    }
+
+    private async Task OnDefaultAppsFilterChangedAsync(ChangeEventArgs e)
+    {
+        var val = e.Value?.ToString() ?? "All";
+        await Session.SetDefaultAppsFilterAsync(val);
+        SetBanner($"Default Apps view set to {(val == "Running" ? "Running Only" : "All Apps")}.", false);
     }
 
     private async Task OnHideSelfToggledAsync(ChangeEventArgs e)
