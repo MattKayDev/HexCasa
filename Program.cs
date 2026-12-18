@@ -34,6 +34,7 @@ builder.Services.AddScoped<ISystemBackend>(sp =>
         : sp.GetRequiredService<CasaOsApiClient>();
 });
 builder.Services.AddScoped<SshDriveControlService>();
+builder.Services.AddScoped<StoragePoolService>();
 builder.Services.AddScoped<SshTerminalService>();
 
 var app = builder.Build();
