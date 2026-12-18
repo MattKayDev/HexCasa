@@ -141,6 +141,17 @@
 
                     <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; padding-top:12px; border-top:1px solid var(--border-subtle);">
                         <div>
+                            <div style="font-size:13.5px; font-weight:500;">Hide TBD / Planned Features</div>
+                            <div style="font-size:12px; color:var(--text-secondary);">Hides Virtual Machines, Buddy Backup, and other planned placeholders across the UI</div>
+                        </div>
+                        <label class="hex-switch">
+                            <input type="checkbox" checked="@Session.HideTbdFeatures" @onchange="OnHideTbdToggledAsync" />
+                            <span class="hex-switch-slider"></span>
+                        </label>
+                    </div>
+
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; padding-top:12px; border-top:1px solid var(--border-subtle);">
+                        <div>
                             <div style="font-size:13.5px; font-weight:500;">Hide HexCasa from Apps List</div>
                             <div style="font-size:12px; color:var(--text-secondary);">Hides the HexCasa container inside HexCasa only (stays visible in native CasaOS)</div>
                         </div>
@@ -222,13 +233,16 @@
             }
         </div>
 
-        <div class="hex-card">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                <strong style="font-size:14px;">Alert Channels (Discord / Pushover / ntfy)</strong>
-                <span class="badge-tbd">TBD</span>
+        @if (!Session.HideTbdFeatures)
+        {
+            <div class="hex-card">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                    <strong style="font-size:14px;">Alert Channels (Discord / Pushover / ntfy)</strong>
+                    <span class="badge-tbd">TBD</span>
+                </div>
+                <p style="margin:0; font-size:12.5px; color:var(--text-secondary);">Webhook notifications for disk temperatures, low free space, and container downtime.</p>
             </div>
-            <p style="margin:0; font-size:12.5px; color:var(--text-secondary);">Webhook notifications for disk temperatures, low free space, and container downtime.</p>
-        </div>
+        }
     }
     else if (_tab == "remote")
     {
@@ -820,6 +834,13 @@
         var val = e.Value?.ToString() ?? "All";
         await Session.SetDefaultAppsFilterAsync(val);
         SetBanner($"Default Apps view set to {(val == "Running" ? "Running Only" : "All Apps")}.", false);
+    }
+
+    private async Task OnHideTbdToggledAsync(ChangeEventArgs e)
+    {
+        var hide = (bool)(e.Value ?? false);
+        await Session.SetHideTbdFeaturesAsync(hide);
+        SetBanner(hide ? "TBD / planned features are now hidden." : "TBD / planned features are now visible.", false);
     }
 
     private async Task OnHideSelfToggledAsync(ChangeEventArgs e)

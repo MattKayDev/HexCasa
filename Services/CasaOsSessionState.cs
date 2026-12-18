@@ -27,6 +27,7 @@ public class CasaOsSessionState
     public bool HideSelfInAppsList { get; private set; } = true;
     public string SelfContainerName { get; private set; } = "hexcasa";
     public string DefaultAppsFilter { get; private set; } = "All"; // "All" or "Running"
+    public bool HideTbdFeatures { get; private set; }
     public DashboardLayoutPrefs DashboardPrefs { get; private set; } = DashboardLayoutPrefs.Default();
 
     public bool IsAuthenticated => IsDemoMode || !string.IsNullOrWhiteSpace(AccessToken) || IsHexCasaLocalUser;
@@ -136,6 +137,9 @@ public class CasaOsSessionState
             var savedAppsFilter = await _js.InvokeAsync<string?>("localStorage.getItem", "hexcasa_default_apps_filter");
             if (savedAppsFilter is "All" or "Running")
                 DefaultAppsFilter = savedAppsFilter;
+
+            var savedHideTbd = await _js.InvokeAsync<string?>("localStorage.getItem", "hexcasa_hide_tbd");
+            if (savedHideTbd == "true") HideTbdFeatures = true;
 
             var savedPrefs = await _js.InvokeAsync<string?>("localStorage.getItem", "hexcasa_dashboard_prefs");
             if (!string.IsNullOrWhiteSpace(savedPrefs))
@@ -302,6 +306,13 @@ public class CasaOsSessionState
     {
         DefaultAppsFilter = filter == "Running" ? "Running" : "All";
         await SafeSetStorageAsync("hexcasa_default_apps_filter", DefaultAppsFilter);
+        NotifyStateChanged();
+    }
+
+    public async Task SetHideTbdFeaturesAsync(bool hide)
+    {
+        HideTbdFeatures = hide;
+        await SafeSetStorageAsync("hexcasa_hide_tbd", HideTbdFeatures ? "true" : "false");
         NotifyStateChanged();
     }
 
