@@ -128,6 +128,8 @@ services:
       - TZ=${TZ:-UTC}
     ports:
       - "${HEXCASA_PORT}:8080"
+    volumes:
+      - /DATA/AppData/hexcasa:/app/data
 EOF
 
 log "Pulling and starting HexCasa (${IMAGE_REPO}:${IMAGE_TAG})..."

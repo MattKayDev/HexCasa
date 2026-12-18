@@ -1,5 +1,6 @@
 using HexCasa.Components;
 using HexCasa.Services;
+using Microsoft.AspNetCore.HttpOverrides;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -11,12 +12,24 @@ builder.Services.AddHttpClient("CasaOs", client =>
     client.Timeout = TimeSpan.FromSeconds(25);
 });
 
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddSingleton<RemoteAccessService>();
+builder.Services.AddSingleton<HexCasaUserStore>();
 builder.Services.AddScoped<CasaOsSessionState>();
 builder.Services.AddScoped<CasaOsApiClient>();
 builder.Services.AddScoped<SshDriveControlService>();
 builder.Services.AddScoped<SshTerminalService>();
 
 var app = builder.Build();
+
+// Support reverse proxies (Cloudflare Tunnel, Nginx, Caddy, Tailscale Serve)
+var forwardedHeaders = new ForwardedHeadersOptions
+{
+    ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
+};
+forwardedHeaders.KnownIPNetworks.Clear();
+forwardedHeaders.KnownProxies.Clear();
+app.UseForwardedHeaders(forwardedHeaders);
 
 if (!app.Environment.IsDevelopment())
 {

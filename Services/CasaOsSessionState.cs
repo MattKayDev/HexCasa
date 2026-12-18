@@ -6,6 +6,8 @@ namespace HexCasa.Services;
 public class CasaOsSessionState
 {
     private readonly IJSRuntime _js;
+    private readonly HexCasaUserStore _userStore;
+    private readonly IHttpContextAccessor _httpAccessor;
     private bool _hydrated;
 
     public string ServerUrl { get; set; }
@@ -13,6 +15,11 @@ public class CasaOsSessionState
     public string RefreshToken { get; private set; } = string.Empty;
     public long ExpiresAt { get; private set; }
     public string Username { get; private set; } = string.Empty;
+    public string DisplayName { get; private set; } = string.Empty;
+    public bool IsHexCasaLocalUser { get; private set; }
+    public string? HexCasaUserId { get; private set; }
+    public HexCasaPermissions Permissions { get; private set; } = HexCasaPermissions.FullAdmin();
+    public bool IsRemoteConnection { get; private set; }
     public string CasaOsVersion { get; set; } = "0.4.15";
     public bool IsDemoMode { get; private set; }
     public bool IsDarkMode { get; private set; } = true;
@@ -21,16 +28,23 @@ public class CasaOsSessionState
     public string SelfContainerName { get; private set; } = "hexcasa";
     public DashboardLayoutPrefs DashboardPrefs { get; private set; } = DashboardLayoutPrefs.Default();
 
-    public bool IsAuthenticated => IsDemoMode || !string.IsNullOrWhiteSpace(AccessToken);
+    public bool IsAuthenticated => IsDemoMode || !string.IsNullOrWhiteSpace(AccessToken) || IsHexCasaLocalUser;
 
     public List<ActivityNotification> Notifications { get; } = new();
     public int UnreadNotifications => Notifications.Count(n => !n.IsRead);
 
     public event Action? OnChange;
 
-    public CasaOsSessionState(IConfiguration config, IJSRuntime js)
+    public CasaOsSessionState(
+        IConfiguration config,
+        IJSRuntime js,
+        HexCasaUserStore userStore,
+        IHttpContextAccessor httpAccessor)
     {
         _js = js;
+        _userStore = userStore;
+        _httpAccessor = httpAccessor;
+        IsRemoteConnection = HexCasaUserStore.IsRemoteRequest(httpAccessor.HttpContext);
         var envUrl = Environment.GetEnvironmentVariable("CASAOS_URL");
         var defaultUrl = !string.IsNullOrWhiteSpace(envUrl)
             ? envUrl
@@ -63,20 +77,43 @@ public class CasaOsSessionState
             var savedToken = await _js.InvokeAsync<string?>("localStorage.getItem", "hexcasa_access_token");
             var savedRefresh = await _js.InvokeAsync<string?>("localStorage.getItem", "hexcasa_refresh_token");
             var savedUser = await _js.InvokeAsync<string?>("localStorage.getItem", "hexcasa_username");
+            var savedLocalId = await _js.InvokeAsync<string?>("localStorage.getItem", "hexcasa_local_user_id");
             var savedDemo = await _js.InvokeAsync<string?>("localStorage.getItem", "hexcasa_demo");
             var savedTheme = await _js.InvokeAsync<string?>("localStorage.getItem", "hexcasa_theme");
 
-            if (!string.IsNullOrWhiteSpace(savedToken))
+            if (!string.IsNullOrWhiteSpace(savedLocalId))
+            {
+                var localUser = _userStore.GetById(savedLocalId);
+                if (localUser is not null && localUser.IsEnabled &&
+                    (!IsRemoteConnection || localUser.Permissions.IsAdmin || localUser.Permissions.CanAccessRemote))
+                {
+                    IsHexCasaLocalUser = true;
+                    HexCasaUserId = localUser.Id;
+                    Username = localUser.Username;
+                    DisplayName = localUser.DisplayName;
+                    Permissions = localUser.Permissions;
+                    AccessToken = _userStore.BackendServiceAccessToken;
+                    RefreshToken = _userStore.BackendServiceRefreshToken;
+                    IsDemoMode = false;
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(savedToken))
             {
                 AccessToken = savedToken;
                 RefreshToken = savedRefresh ?? string.Empty;
                 Username = savedUser ?? "admin";
+                DisplayName = Username;
+                Permissions = HexCasaPermissions.FullAdmin();
+                IsHexCasaLocalUser = false;
                 IsDemoMode = false;
+                _userStore.RegisterBackendServiceSession(ServerUrl, AccessToken, RefreshToken);
             }
             else if (savedDemo == "true")
             {
                 IsDemoMode = true;
                 Username = "demo";
+                DisplayName = "Demo Admin";
+                Permissions = HexCasaPermissions.FullAdmin();
             }
 
             if (savedTheme == "light")
@@ -119,18 +156,47 @@ public class CasaOsSessionState
     {
         ServerUrl = NormalizeUrl(serverUrl);
         Username = username;
+        DisplayName = username;
         AccessToken = accessToken;
         RefreshToken = refreshToken;
         ExpiresAt = expiresAt;
+        IsHexCasaLocalUser = false;
+        HexCasaUserId = null;
+        Permissions = HexCasaPermissions.FullAdmin();
         IsDemoMode = false;
+
+        _userStore.RegisterBackendServiceSession(ServerUrl, AccessToken, RefreshToken);
 
         await SafeSetStorageAsync("hexcasa_server_url", ServerUrl);
         await SafeSetStorageAsync("hexcasa_access_token", AccessToken);
         await SafeSetStorageAsync("hexcasa_refresh_token", RefreshToken);
         await SafeSetStorageAsync("hexcasa_username", Username);
+        await SafeRemoveStorageAsync("hexcasa_local_user_id");
         await SafeRemoveStorageAsync("hexcasa_demo");
 
-        AddNotification("Connected to CasaOS", $"Signed in as {username} on {ServerUrl}", "success");
+        AddNotification("Connected to CasaOS", $"Signed in as {username} (Admin) on {ServerUrl}", "success");
+        NotifyStateChanged();
+    }
+
+    public async Task SetHexCasaUserAuthenticatedAsync(string serverUrl, HexCasaUser user)
+    {
+        ServerUrl = NormalizeUrl(serverUrl);
+        Username = user.Username;
+        DisplayName = user.DisplayName;
+        IsHexCasaLocalUser = true;
+        HexCasaUserId = user.Id;
+        Permissions = user.Permissions;
+        AccessToken = _userStore.BackendServiceAccessToken;
+        RefreshToken = _userStore.BackendServiceRefreshToken;
+        IsDemoMode = false;
+
+        await SafeSetStorageAsync("hexcasa_server_url", ServerUrl);
+        await SafeSetStorageAsync("hexcasa_local_user_id", user.Id);
+        await SafeSetStorageAsync("hexcasa_username", user.Username);
+        await SafeRemoveStorageAsync("hexcasa_access_token");
+        await SafeRemoveStorageAsync("hexcasa_demo");
+
+        AddNotification("Signed In", $"Welcome back, {user.DisplayName}!", "success");
         NotifyStateChanged();
     }
 
@@ -168,11 +234,16 @@ public class CasaOsSessionState
         RefreshToken = string.Empty;
         ExpiresAt = 0;
         Username = string.Empty;
+        DisplayName = string.Empty;
+        IsHexCasaLocalUser = false;
+        HexCasaUserId = null;
+        Permissions = HexCasaPermissions.FullAdmin();
         IsDemoMode = false;
 
         await SafeRemoveStorageAsync("hexcasa_access_token");
         await SafeRemoveStorageAsync("hexcasa_refresh_token");
         await SafeRemoveStorageAsync("hexcasa_username");
+        await SafeRemoveStorageAsync("hexcasa_local_user_id");
         await SafeRemoveStorageAsync("hexcasa_demo");
 
         NotifyStateChanged();

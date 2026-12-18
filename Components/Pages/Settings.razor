@@ -1,184 +1,542 @@
 @page "/settings"
 @inject CasaOsSessionState Session
 @inject CasaOsApiClient Api
+@inject RemoteAccessService RemoteAccess
+@inject HexCasaUserStore UserStore
+@inject SshDriveControlService SshBridge
 @inject NavigationManager Nav
 
+@if (!Session.Permissions.IsAdmin)
+{
+    <div class="hex-card" style="text-align:center; padding:44px 20px;">
+        <h2 style="margin:0 0 8px;">Admin Access Required</h2>
+        <p style="color:var(--text-secondary); font-size:13.5px; margin:0;">Only Administrators can change System Settings, Remote Access, or User Permissions.</p>
+    </div>
+    return;
+}
+
 <div style="display:flex; flex-direction:column; gap:22px;">
-    <div>
-        <h1 style="margin:0; font-size:20px; font-weight:700;">System Settings</h1>
-        <p style="margin:4px 0 0; font-size:13px; color:var(--text-secondary);">Connection settings, HexCasa preferences, power controls, and CasaOS Expert Mode</p>
+    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:14px;">
+        <div>
+            <h1 style="margin:0; font-size:21px; font-weight:700;">System Settings</h1>
+            <p style="margin:4px 0 0; font-size:13px; color:var(--text-secondary);">Connection, Remote Access providers, HexCasa Users &amp; Permissions, and Power</p>
+        </div>
+
+        <div class="tabs">
+            <button class="tab-btn @(_tab == "general" ? "active" : "")" @onclick='() => _tab = "general"'>General</button>
+            <button class="tab-btn @(_tab == "remote" ? "active" : "")" @onclick='() => _tab = "remote"'>Remote Access</button>
+            <button class="tab-btn @(_tab == "users" ? "active" : "")" @onclick='() => _tab = "users"'>Users &amp; Access (@_users.Count)</button>
+        </div>
     </div>
 
     @if (!string.IsNullOrWhiteSpace(_message))
     {
-        <div style="padding:12px 16px; border-radius:10px; background:var(--accent-dim); color:var(--accent); font-size:13px; display:flex; justify-content:space-between; align-items:center;">
+        <div style="padding:12px 16px; border-radius:10px; background:@(_messageError ? "var(--red-dim)" : "var(--accent-dim)"); color:@(_messageError ? "#f87171" : "var(--accent-bright)"); font-size:13px; display:flex; justify-content:space-between; align-items:center; gap:10px;">
             <span>@_message</span>
             <button class="btn btn-sm btn-ghost" @onclick="() => _message = null">Dismiss</button>
         </div>
     }
 
-    <div class="hex-grid-2">
-        @* CasaOS Connection *@
-        <div class="hex-card">
-            <div class="hex-card-header">
-                <div>
-                    <h2 class="hex-card-title">CasaOS Backend Connection</h2>
-                    <p class="hex-card-subtitle">Underlying CasaOS instance powering this HexOS deck</p>
-                </div>
-                <span class="badge @(Session.IsDemoMode ? "badge-amber" : "badge-teal")">@(Session.IsDemoMode ? "Demo Mode" : "Live")</span>
-            </div>
-
-            <div style="display:flex; flex-direction:column; gap:14px;">
-                <div>
-                    <label class="hex-label">CasaOS Instance URL</label>
-                    <input class="hex-input mono" @bind="_serverUrl" />
-                </div>
-
-                <div style="display:flex; gap:10px; flex-wrap:wrap;">
-                    <button class="btn btn-primary" @onclick="SaveAndTestAsync" disabled="@_testing">
-                        @(_testing ? "Testing..." : "Save & Test Connection")
-                    </button>
-                    <button class="btn" @onclick="SwitchAccountAsync">Switch Account / Sign Out</button>
-                </div>
-
-                @if (_connTest is not null)
-                {
-                    <div style="padding:12px; border-radius:10px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); font-size:12.5px;">
-                        @if (_connTest.IsReachable)
-                        {
-                            <span style="color:var(--accent); font-weight:600;">✓ Reachable</span>
-                            <span class="mono" style="color:var(--text-secondary);"> — CasaOS v@_connTest.Version</span>
-                        }
-                        else
-                        {
-                            <span style="color:var(--red); font-weight:600;">✗ Unreachable:</span>
-                            <span style="color:var(--text-secondary);"> @_connTest.ErrorMessage</span>
-                        }
-                    </div>
-                }
-            </div>
-        </div>
-
-        @* Expert Mode (CasaOS Fallback) *@
-        <div class="hex-card" style="display:flex; flex-direction:column; justify-content:space-between;">
-            <div>
+    @if (_tab == "general")
+    {
+        <div class="hex-grid-2">
+            @* CasaOS Connection *@
+            <div class="hex-card">
                 <div class="hex-card-header">
                     <div>
-                        <h2 class="hex-card-title">Expert Mode (CasaOS UI)</h2>
-                        <p class="hex-card-subtitle">Just like HexOS → TrueNAS, drop directly into raw CasaOS anytime</p>
+                        <h2 class="hex-card-title">CasaOS Backend Connection</h2>
+                        <p class="hex-card-subtitle">Underlying CasaOS instance powering this HexOS deck</p>
                     </div>
-                    <span class="badge badge-blue">v@(Session.CasaOsVersion)</span>
+                    <span class="badge @(Session.IsDemoMode ? "badge-amber" : "badge-green")">@(Session.IsDemoMode ? "Demo Mode" : "Live")</span>
                 </div>
-                <p style="font-size:13px; color:var(--text-secondary); line-height:1.55; margin:0 0 18px;">
-                    HexCasa never modifies CasaOS system files. All Docker Compose stacks, storage mounts, and shares stay 100% compatible with the native CasaOS web interface.
-                </p>
+
+                <div style="display:flex; flex-direction:column; gap:14px;">
+                    <div>
+                        <label class="hex-label">CasaOS Instance URL</label>
+                        <input class="hex-input mono" @bind="_serverUrl" />
+                    </div>
+
+                    <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                        <button class="btn btn-primary" @onclick="SaveAndTestAsync" disabled="@_testing">
+                            @(_testing ? "Testing..." : "Save & Test Connection")
+                        </button>
+                        <button class="btn" @onclick="SwitchAccountAsync">Switch Account / Sign Out</button>
+                    </div>
+
+                    @if (_connTest is not null)
+                    {
+                        <div style="padding:12px; border-radius:10px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); font-size:12.5px;">
+                            @if (_connTest.IsReachable)
+                            {
+                                <span style="color:var(--green); font-weight:600;">✓ Reachable</span>
+                                <span class="mono" style="color:var(--text-secondary);"> — CasaOS v@_connTest.Version</span>
+                            }
+                            else
+                            {
+                                <span style="color:var(--red); font-weight:600;">✗ Unreachable:</span>
+                                <span style="color:var(--text-secondary);"> @_connTest.ErrorMessage</span>
+                            }
+                        </div>
+                    }
+                </div>
             </div>
-            <a class="btn btn-primary" href="@Session.ServerUrl" target="_blank" rel="noopener noreferrer" style="align-self:flex-start;">
-                Launch Native CasaOS UI ↗
-            </a>
+
+            @* Expert Mode (CasaOS Fallback) *@
+            <div class="hex-card" style="display:flex; flex-direction:column; justify-content:space-between;">
+                <div>
+                    <div class="hex-card-header">
+                        <div>
+                            <h2 class="hex-card-title">Expert Mode (CasaOS UI)</h2>
+                            <p class="hex-card-subtitle">Just like HexOS → TrueNAS, drop directly into raw CasaOS anytime</p>
+                        </div>
+                        <span class="badge badge-blue">v@(Session.CasaOsVersion)</span>
+                    </div>
+                    <p style="font-size:13px; color:var(--text-secondary); line-height:1.55; margin:0 0 18px;">
+                        HexCasa never modifies CasaOS system files. All Docker Compose stacks, storage mounts, and shares stay 100% compatible with the native CasaOS web interface.
+                    </p>
+                </div>
+                <a class="btn btn-primary" href="@Session.ServerUrl" target="_blank" rel="noopener noreferrer" style="align-self:flex-start;">
+                    Launch Native CasaOS UI ↗
+                </a>
+            </div>
         </div>
-    </div>
 
-    <div class="hex-grid-2">
-        @* UI Preferences *@
+        <div class="hex-grid-2">
+            @* UI Preferences *@
+            <div class="hex-card">
+                <h2 class="hex-card-title" style="margin-bottom:14px;">Deck Preferences</h2>
+                <div style="display:flex; flex-direction:column; gap:14px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                        <div>
+                            <div style="font-size:13.5px; font-weight:500;">Appearance Theme</div>
+                            <div style="font-size:12px; color:var(--text-secondary);">Currently @(Session.IsDarkMode ? "Dark Mode (HexOS Default)" : "Light Mode")</div>
+                        </div>
+                        <button class="btn" @onclick="Session.ToggleThemeAsync">Toggle Theme</button>
+                    </div>
+
+                    <div style="display:flex; justify-content:space-between; align-items:center; padding-top:12px; border-top:1px solid var(--border-subtle);">
+                        <div>
+                            <div style="font-size:13.5px; font-weight:500;">Telemetry Refresh Interval</div>
+                            <div style="font-size:12px; color:var(--text-secondary);">Dashboard CPU / RAM / Net polling rate</div>
+                        </div>
+                        <select class="hex-input" style="width:120px;" @bind="Session.PollingIntervalSeconds">
+                            <option value="2">2 sec</option>
+                            <option value="3">3 sec</option>
+                            <option value="5">5 sec</option>
+                            <option value="10">10 sec</option>
+                        </select>
+                    </div>
+
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; padding-top:12px; border-top:1px solid var(--border-subtle);">
+                        <div>
+                            <div style="font-size:13.5px; font-weight:500;">Hide HexCasa from Apps List</div>
+                            <div style="font-size:12px; color:var(--text-secondary);">Hides the HexCasa container inside HexCasa only (stays visible in native CasaOS)</div>
+                        </div>
+                        <label class="hex-switch">
+                            <input type="checkbox" checked="@Session.HideSelfInAppsList" @onchange="OnHideSelfToggledAsync" />
+                            <span class="hex-switch-slider"></span>
+                        </label>
+                    </div>
+
+                    @if (Session.HideSelfInAppsList)
+                    {
+                        <div style="display:flex; align-items:center; gap:8px;">
+                            <span style="font-size:12px; color:var(--text-muted); white-space:nowrap;">Container name:</span>
+                            <input class="hex-input mono" style="max-width:180px; padding:6px 10px; font-size:12.5px;" @bind="_selfContainerName" />
+                            <button class="btn btn-sm" @onclick="SaveSelfContainerNameAsync">Save</button>
+                        </div>
+                    }
+                </div>
+            </div>
+
+            @* CasaOS Port Swap + System Power *@
+            <div class="hex-card" style="display:flex; flex-direction:column; gap:18px;">
+                <div>
+                    <h2 class="hex-card-title" style="margin-bottom:4px;">CasaOS Gateway Port</h2>
+                    <p class="hex-card-subtitle" style="margin-bottom:12px;">Move CasaOS to port <span class="mono">90</span> so HexCasa can take port <span class="mono">80</span> (<span class="mono">PUT /v1/gateway/port</span>)</p>
+                    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                        <input class="hex-input mono" type="number" style="width:120px;" @bind="_gatewayPort" min="1" max="65535" />
+                        <button class="btn btn-primary" disabled="@_savingPort" @onclick="() => _confirmPortChange = true">
+                            @(_savingPort ? "Updating..." : "Change CasaOS Port")
+                        </button>
+                        <button class="btn btn-sm" @onclick="() => _gatewayPort = 90">Preset :90</button>
+                    </div>
+                </div>
+
+                <div style="padding-top:14px; border-top:1px solid var(--border-subtle);">
+                    <h2 class="hex-card-title" style="margin-bottom:4px;">Power &amp; Maintenance</h2>
+                    <p class="hex-card-subtitle" style="margin-bottom:12px;">Send power commands to CasaOS (<span class="mono">/v1/sys/state</span>)</p>
+                    <div style="display:flex; gap:12px; flex-wrap:wrap;">
+                        <button class="btn" @onclick='() => _confirmPower = "restart"'>Restart Server</button>
+                        <button class="btn btn-danger" @onclick='() => _confirmPower = "off"'>Shut Down Server</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
         <div class="hex-card">
-            <h2 class="hex-card-title" style="margin-bottom:14px;">Deck Preferences</h2>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <strong style="font-size:14px;">Alert Channels (Discord / Pushover / ntfy)</strong>
+                <span class="badge-tbd">TBD</span>
+            </div>
+            <p style="margin:0; font-size:12.5px; color:var(--text-secondary);">Webhook notifications for disk temperatures, low free space, and container downtime.</p>
+        </div>
+    }
+    else if (_tab == "remote")
+    {
+        @* Provider-Agnostic Remote Access *@
+        <div class="hex-card">
+            <div class="hex-card-header" style="flex-wrap:wrap;">
+                <div>
+                    <h2 class="hex-card-title">Remote Access Provider</h2>
+                    <p class="hex-card-subtitle">Choose how you want to expose HexCasa securely outside your home network</p>
+                </div>
+                <span class="badge @(_remoteCfg.Enabled ? "badge-green" : "badge-muted")">
+                    @(_remoteCfg.Enabled ? $"Active • {_remoteCfg.ProviderDisplayName}" : "LAN Direct Only")
+                </span>
+            </div>
+
+            <div class="hex-grid-4" style="margin-bottom:20px;">
+                @foreach (var p in RemoteProviders)
+                {
+                    var selected = _remoteCfg.Provider == p.Key;
+                    <button type="button"
+                            @onclick="() => SelectRemoteProvider(p.Key)"
+                            style="text-align:left; padding:14px 16px; border-radius:13px; background:@(selected ? "var(--accent-dim)" : "var(--bg-surface-2)"); border:1px solid @(selected ? "var(--accent)" : "var(--border-subtle)"); color:var(--text-primary); display:flex; flex-direction:column; gap:5px;">
+                        <div style="display:flex; justify-content:space-between; align-items:center;">
+                            <strong style="font-size:13.5px;">@p.Title</strong>
+                            @if (selected)
+                            {
+                                <span class="badge badge-purple" style="font-size:10px;">Selected</span>
+                            }
+                        </div>
+                        <span style="font-size:11.5px; color:var(--text-secondary); line-height:1.4;">@p.Summary</span>
+                    </button>
+                }
+            </div>
+
+            @* Provider-Specific Setup *@
+            @if (_remoteCfg.Provider == "tailscale")
+            {
+                <div style="padding:16px 18px; border-radius:13px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); display:flex; flex-direction:column; gap:12px; margin-bottom:18px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                        <div>
+                            <strong style="font-size:14px;">Tailscale Private Mesh VPN</strong>
+                            <div style="font-size:12px; color:var(--text-secondary);">Zero open router ports — private encrypted WireGuard mesh with MagicDNS</div>
+                        </div>
+                        <div style="display:flex; gap:8px;">
+                            <button class="btn btn-sm" disabled="@_checkingTs" @onclick="CheckTailscaleAsync">@(_checkingTs ? "Checking..." : "Check Host Status")</button>
+                            @if (_tsStatus is not null && !_tsStatus.Installed && SshBridge.IsConnected)
+                            {
+                                <button class="btn btn-sm btn-primary" disabled="@_installingTs" @onclick="InstallTailscaleAsync">
+                                    @(_installingTs ? "Installing..." : "Install Tailscale")
+                                </button>
+                            }
+                        </div>
+                    </div>
+
+                    @if (_tsStatus is not null)
+                    {
+                        <pre class="hex-code-block" style="max-height:150px;">@_tsStatus.RawStatus</pre>
+                        @if (!string.IsNullOrWhiteSpace(_tsStatus.DnsName))
+                        {
+                            <div style="font-size:12.5px; color:var(--green);">
+                                Detected MagicDNS: <span class="mono">https://@_tsStatus.DnsName</span>
+                                <button class="btn btn-sm" style="margin-left:8px;" @onclick='() => _remoteCfg.PublicUrl = $"https://{_tsStatus.DnsName}"'>Use This URL</button>
+                            </div>
+                        }
+                    }
+                    else if (!SshBridge.IsConnected)
+                    {
+                        <div style="font-size:12px; color:var(--text-muted);">
+                            Tip: Connect the SSH Bridge in <a href="/storage" style="color:var(--accent-bright); text-decoration:underline;">Storage</a> or <a href="/terminal" style="color:var(--accent-bright); text-decoration:underline;">Terminal</a> to inspect or install Tailscale automatically, or enter your Tailscale URL below.
+                        </div>
+                    }
+                </div>
+            }
+            else if (_remoteCfg.Provider == "cloudflare")
+            {
+                <div style="padding:16px 18px; border-radius:13px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); display:flex; flex-direction:column; gap:12px; margin-bottom:18px;">
+                    <div>
+                        <strong style="font-size:14px;">Cloudflare Zero Trust Tunnel (<span class="mono">cloudflared</span>)</strong>
+                        <div style="font-size:12px; color:var(--text-secondary); margin-top:2px;">
+                            Expose HexCasa on your own domain with automatic HTTPS &amp; zero open firewall ports. Create a tunnel in Cloudflare Zero Trust pointing to <span class="mono">http://localhost:@_remoteCfg.HexCasaInternalPort</span>, then paste the token below to deploy the container straight onto CasaOS.
+                        </div>
+                    </div>
+                    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                        <input class="hex-input mono" type="password" style="flex:1; min-width:220px;" @bind="_cfTunnelToken" placeholder="Paste Cloudflare Tunnel token (eyJhIjoi...)" />
+                        <button class="btn btn-primary" disabled="@(_deployingRemote || string.IsNullOrWhiteSpace(_cfTunnelToken))" @onclick="DeployCloudflaredAsync">
+                            @(_deployingRemote ? "Deploying..." : "Deploy cloudflared to CasaOS")
+                        </button>
+                    </div>
+                </div>
+            }
+            else if (_remoteCfg.Provider == "nginx")
+            {
+                <div style="padding:16px 18px; border-radius:13px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); display:flex; flex-direction:column; gap:12px; margin-bottom:18px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                        <div>
+                            <strong style="font-size:14px;">Nginx / Caddy Reverse Proxy</strong>
+                            <div style="font-size:12px; color:var(--text-secondary);">Includes required WebSocket (<span class="mono">Upgrade</span> / <span class="mono">Connection</span>) headers for Blazor Server</div>
+                        </div>
+                        <button class="btn btn-sm btn-primary" disabled="@_deployingRemote" @onclick="DeployNpmAsync">
+                            @(_deployingRemote ? "Deploying..." : "1-Click Deploy Nginx Proxy Manager")
+                        </button>
+                    </div>
+
+                    <div class="hex-grid-2">
+                        <div>
+                            <label class="hex-label">Custom Domain</label>
+                            <input class="hex-input mono" @bind="_remoteCfg.CustomDomain" placeholder="nas.yourdomain.com" />
+                        </div>
+                        <div>
+                            <label class="hex-label">HexCasa Local Port</label>
+                            <input class="hex-input mono" type="number" @bind="_remoteCfg.HexCasaInternalPort" />
+                        </div>
+                    </div>
+
+                    <div class="tabs" style="align-self:flex-start;">
+                        <button class="tab-btn @(_proxySnippetTab == "nginx" ? "active" : "")" @onclick='() => _proxySnippetTab = "nginx"'>Nginx Config</button>
+                        <button class="tab-btn @(_proxySnippetTab == "caddy" ? "active" : "")" @onclick='() => _proxySnippetTab = "caddy"'>Caddyfile</button>
+                    </div>
+
+                    <pre class="hex-code-block" style="max-height:240px;">@(_proxySnippetTab == "nginx"
+                        ? RemoteAccessService.BuildNginxConfigSnippet(_remoteCfg.CustomDomain, GetServerHost(), _remoteCfg.HexCasaInternalPort)
+                        : RemoteAccessService.BuildCaddyConfigSnippet(_remoteCfg.CustomDomain, GetServerHost(), _remoteCfg.HexCasaInternalPort))</pre>
+                </div>
+            }
+
+            @* Common Public URL + Save + Reachability Test *@
             <div style="display:flex; flex-direction:column; gap:14px;">
-                <div style="display:flex; justify-content:space-between; align-items:center;">
+                <div class="hex-pref-row">
                     <div>
-                        <div style="font-size:13.5px; font-weight:500;">Appearance Theme</div>
-                        <div style="font-size:12px; color:var(--text-secondary);">Currently @(Session.IsDarkMode ? "Dark Mode (HexOS Default)" : "Light Mode")</div>
-                    </div>
-                    <button class="btn" @onclick="Session.ToggleThemeAsync">Toggle Theme</button>
-                </div>
-
-                <div style="display:flex; justify-content:space-between; align-items:center; padding-top:12px; border-top:1px solid var(--border-subtle);">
-                    <div>
-                        <div style="font-size:13.5px; font-weight:500;">Telemetry Refresh Interval</div>
-                        <div style="font-size:12px; color:var(--text-secondary);">Dashboard CPU / RAM / Net polling rate</div>
-                    </div>
-                    <select class="hex-input" style="width:120px;" @bind="Session.PollingIntervalSeconds">
-                        <option value="2">2 sec</option>
-                        <option value="3">3 sec</option>
-                        <option value="5">5 sec</option>
-                        <option value="10">10 sec</option>
-                    </select>
-                </div>
-
-                <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; padding-top:12px; border-top:1px solid var(--border-subtle);">
-                    <div>
-                        <div style="font-size:13.5px; font-weight:500;">Hide HexCasa from Apps List</div>
-                        <div style="font-size:12px; color:var(--text-secondary);">Hides the HexCasa container inside HexCasa only (stays visible in native CasaOS)</div>
+                        <div style="font-size:13.5px; font-weight:500;">Enable Remote Access Tracking</div>
+                        <div style="font-size:12px; color:var(--text-secondary);">Marks external connections &amp; enforces per-user Remote Access permissions</div>
                     </div>
                     <label class="hex-switch">
-                        <input type="checkbox" checked="@Session.HideSelfInAppsList" @onchange="OnHideSelfToggledAsync" />
+                        <input type="checkbox" @bind="_remoteCfg.Enabled" />
                         <span class="hex-switch-slider"></span>
                     </label>
                 </div>
 
-                @if (Session.HideSelfInAppsList)
+                <div>
+                    <label class="hex-label">Public / Remote HexCasa URL</label>
+                    <input class="hex-input mono" @bind="_remoteCfg.PublicUrl" placeholder="https://nas.yourdomain.com or https://casaos.tail1234.ts.net" />
+                </div>
+
+                <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                    <button class="btn btn-primary" @onclick="SaveRemoteConfig">Save Remote Access Settings</button>
+                    <button class="btn" disabled="@_testingRemote" @onclick="TestRemoteUrlAsync">
+                        @(_testingRemote ? "Testing..." : "Test Public URL (/health)")
+                    </button>
+                </div>
+
+                @if (_remoteTestResult is not null)
                 {
-                    <div style="display:flex; align-items:center; gap:8px;">
-                        <span style="font-size:12px; color:var(--text-muted); white-space:nowrap;">Container name:</span>
-                        <input class="hex-input mono" style="max-width:180px; padding:6px 10px; font-size:12.5px;" @bind="_selfContainerName" />
-                        <button class="btn btn-sm" @onclick="SaveSelfContainerNameAsync">Save</button>
+                    <div style="padding:11px 14px; border-radius:10px; background:@(_remoteTestResult.Reachable ? "var(--green-dim)" : "var(--red-dim)"); color:@(_remoteTestResult.Reachable ? "var(--green)" : "#f87171"); font-size:12.5px;">
+                        @_remoteTestResult.Message
                     </div>
                 }
             </div>
         </div>
-
-        @* CasaOS Port Swap + System Power *@
-        <div class="hex-card" style="display:flex; flex-direction:column; gap:18px;">
-            <div>
-                <h2 class="hex-card-title" style="margin-bottom:4px;">CasaOS Gateway Port</h2>
-                <p class="hex-card-subtitle" style="margin-bottom:12px;">Move CasaOS to port <span class="mono">90</span> so HexCasa can take port <span class="mono">80</span> (<span class="mono">PUT /v1/gateway/port</span>)</p>
-                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-                    <input class="hex-input mono" type="number" style="width:120px;" @bind="_gatewayPort" min="1" max="65535" />
-                    <button class="btn btn-primary" disabled="@_savingPort" @onclick="() => _confirmPortChange = true">
-                        @(_savingPort ? "Updating..." : "Change CasaOS Port")
-                    </button>
-                    <button class="btn btn-sm" @onclick="() => _gatewayPort = 90">Preset :90</button>
+    }
+    else if (_tab == "users")
+    {
+        @* HexCasa Users & Role-Based Permissions *@
+        <div class="hex-card">
+            <div class="hex-card-header" style="flex-wrap:wrap;">
+                <div>
+                    <h2 class="hex-card-title">HexCasa Users &amp; Permissions</h2>
+                    <p class="hex-card-subtitle">Create HexCasa-specific accounts with granular access to Apps, Shares, Storage, Terminal, and Remote Access</p>
                 </div>
+                <button class="btn btn-primary" @onclick="OpenCreateUserModal">+ Create User</button>
             </div>
 
-            <div style="padding-top:14px; border-top:1px solid var(--border-subtle);">
-                <h2 class="hex-card-title" style="margin-bottom:4px;">Power &amp; Maintenance</h2>
-                <p class="hex-card-subtitle" style="margin-bottom:12px;">Send power commands to CasaOS (<span class="mono">/v1/sys/state</span>)</p>
-                <div style="display:flex; gap:12px; flex-wrap:wrap;">
-                    <button class="btn" @onclick='() => _confirmPower = "restart"'>Restart Server</button>
-                    <button class="btn btn-danger" @onclick='() => _confirmPower = "off"'>Shut Down Server</button>
+            <div style="padding:12px 14px; border-radius:11px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); font-size:12.5px; color:var(--text-secondary); margin-bottom:16px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                <span>
+                    <strong>Primary CasaOS Admin</strong> always retains full Admin access. HexCasa users authenticate against HexCasa's local PBKDF2-hashed user store and only see what you grant them.
+                </span>
+                <span class="badge @(UserStore.HasBackendServiceSession ? "badge-green" : "badge-amber")">
+                    @(UserStore.HasBackendServiceSession ? "CasaOS Bridge Active" : "Sign in as CasaOS Admin once to link")
+                </span>
+            </div>
+
+            @if (_users.Count == 0)
+            {
+                <div style="text-align:center; padding:34px 16px; color:var(--text-secondary);">
+                    <div style="font-size:14.5px; font-weight:600; color:var(--text-primary); margin-bottom:6px;">No HexCasa-specific users yet</div>
+                    <div style="font-size:13px; margin-bottom:14px;">Create accounts for family or friends with scoped access to specific apps, shares, or remote login.</div>
+                    <button class="btn btn-primary btn-sm" @onclick="OpenCreateUserModal">+ Create First User</button>
                 </div>
-            </div>
-        </div>
-    </div>
+            }
+            else
+            {
+                <div style="display:flex; flex-direction:column; gap:10px;">
+                    @foreach (var u in _users)
+                    {
+                        <div style="padding:16px; border-radius:13px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+                            <div style="display:flex; flex-direction:column; gap:6px;">
+                                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                                    <strong style="font-size:14.5px;">@u.DisplayName</strong>
+                                    <span class="mono" style="font-size:12px; color:var(--text-muted);">@@@u.Username</span>
+                                    @if (!u.IsEnabled)
+                                    {
+                                        <span class="badge badge-red">Disabled</span>
+                                    }
+                                    @if (u.Permissions.IsAdmin)
+                                    {
+                                        <span class="badge badge-purple">Admin</span>
+                                    }
+                                </div>
 
-    @* TBD HexOS Settings Sections *@
-    <div class="hex-grid-3">
-        <div class="hex-card">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                <strong style="font-size:14px;">Cloud Deck &amp; Remote Access</strong>
-                <span class="badge-tbd">TBD</span>
-            </div>
-            <p style="margin:0; font-size:12.5px; color:var(--text-secondary); line-height:1.5;">Multi-server HexOS Deck switching and Tailscale/WireGuard remote tunnel status.</p>
-        </div>
+                                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                                    @if (u.Permissions.IsAdmin || u.Permissions.CanAccessApps)
+                                    {
+                                        <span class="badge badge-muted">Apps@(u.Permissions.IsAdmin || u.Permissions.CanManageApps ? " (Manage)" : " (View)")</span>
+                                    }
+                                    @if (u.Permissions.IsAdmin || u.Permissions.CanAccessShares)
+                                    {
+                                        <span class="badge badge-muted">Shares@(u.Permissions.AllowedSharePaths.Count > 0 ? $" ({u.Permissions.AllowedSharePaths.Count} paths)" : "")</span>
+                                    }
+                                    @if (u.Permissions.IsAdmin || u.Permissions.CanAccessStorage)
+                                    {
+                                        <span class="badge badge-muted">Storage</span>
+                                    }
+                                    @if (u.Permissions.IsAdmin || u.Permissions.CanAccessTerminal)
+                                    {
+                                        <span class="badge badge-amber">SSH Terminal</span>
+                                    }
+                                    <span class="badge @(u.Permissions.IsAdmin || u.Permissions.CanAccessRemote ? "badge-green" : "badge-red")">
+                                        @(u.Permissions.IsAdmin || u.Permissions.CanAccessRemote ? "Remote Allowed" : "LAN Only")
+                                    </span>
+                                </div>
+                            </div>
 
-        <div class="hex-card">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                <strong style="font-size:14px;">Users &amp; Family Permissions</strong>
-                <span class="badge-tbd">TBD</span>
-            </div>
-            <p style="margin:0; font-size:12.5px; color:var(--text-secondary); line-height:1.5;">Role-based user invitations and per-folder SMB access control lists.</p>
+                            <div style="display:flex; gap:8px;">
+                                <button class="btn btn-sm" @onclick="() => OpenEditUserModal(u)">Edit</button>
+                                <button class="btn btn-sm btn-danger" @onclick="() => DeleteUser(u)">Delete</button>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
         </div>
-
-        <div class="hex-card">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                <strong style="font-size:14px;">Alert Channels</strong>
-                <span class="badge-tbd">TBD</span>
-            </div>
-            <p style="margin:0; font-size:12.5px; color:var(--text-secondary); line-height:1.5;">Email, Discord, and Pushover alerts for disk health and container downtime.</p>
-        </div>
-    </div>
+    }
 </div>
+
+@* Create / Edit HexCasa User Modal *@
+@if (_showUserModal)
+{
+    <div class="hex-overlay" @onclick="() => _showUserModal = false">
+        <div class="hex-modal" style="max-width:580px;" @onclick:stopPropagation="true">
+            <div style="padding:18px 22px; border-bottom:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center;">
+                <strong style="font-size:16px;">@(_editingUserId is null ? "Create HexCasa User" : $"Edit User — {_userFormUsername}")</strong>
+                <button class="btn btn-sm btn-ghost" @onclick="() => _showUserModal = false">Close</button>
+            </div>
+
+            <div style="padding:18px 22px; overflow-y:auto; display:flex; flex-direction:column; gap:14px;">
+                <div class="hex-grid-2">
+                    <div>
+                        <label class="hex-label">Username</label>
+                        <input class="hex-input mono" @bind="_userFormUsername" disabled="@(_editingUserId is not null)" placeholder="e.g. alex" />
+                    </div>
+                    <div>
+                        <label class="hex-label">Display Name</label>
+                        <input class="hex-input" @bind="_userFormDisplayName" placeholder="e.g. Alex" />
+                    </div>
+                </div>
+
+                <div>
+                    <label class="hex-label">@(_editingUserId is null ? "Password" : "Reset Password (leave blank to keep current)")</label>
+                    <input class="hex-input" type="password" @bind="_userFormPassword" placeholder="••••••••" autocomplete="new-password" />
+                </div>
+
+                <div style="font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:0.07em; color:var(--text-muted); margin-top:4px;">
+                    Permissions
+                </div>
+
+                <div style="display:flex; flex-direction:column; gap:8px;">
+                    <div class="hex-pref-row">
+                        <div>
+                            <div style="font-size:13px; font-weight:500;">Administrator (Full Access)</div>
+                            <div style="font-size:11.5px; color:var(--text-muted);">Settings, Users, Remote Access, Power, CasaOS Expert Mode</div>
+                        </div>
+                        <label class="hex-switch"><input type="checkbox" @bind="_userFormPerms.IsAdmin" /><span class="hex-switch-slider"></span></label>
+                    </div>
+
+                    <div class="hex-pref-row">
+                        <div>
+                            <div style="font-size:13px; font-weight:500;">Remote Access Login</div>
+                            <div style="font-size:11.5px; color:var(--text-muted);">Allow signing in via Cloudflare / Nginx / Tailscale (off = LAN only)</div>
+                        </div>
+                        <label class="hex-switch"><input type="checkbox" @bind="_userFormPerms.CanAccessRemote" /><span class="hex-switch-slider"></span></label>
+                    </div>
+
+                    <div class="hex-pref-row">
+                        <div>
+                            <div style="font-size:13px; font-weight:500;">Access Apps (View &amp; Launch)</div>
+                            <div style="font-size:11.5px; color:var(--text-muted);">See installed apps and open their web interfaces</div>
+                        </div>
+                        <label class="hex-switch"><input type="checkbox" @bind="_userFormPerms.CanAccessApps" /><span class="hex-switch-slider"></span></label>
+                    </div>
+
+                    <div class="hex-pref-row">
+                        <div>
+                            <div style="font-size:13px; font-weight:500;">Manage Apps (Install / Edit / Stop)</div>
+                            <div style="font-size:11.5px; color:var(--text-muted);">Start, stop, restart, edit Compose YAML, and install store apps</div>
+                        </div>
+                        <label class="hex-switch"><input type="checkbox" @bind="_userFormPerms.CanManageApps" /><span class="hex-switch-slider"></span></label>
+                    </div>
+
+                    <div class="hex-pref-row">
+                        <div>
+                            <div style="font-size:13px; font-weight:500;">Access Folders &amp; Shares</div>
+                            <div style="font-size:11.5px; color:var(--text-muted);">Browse folders and view SMB network shares</div>
+                        </div>
+                        <label class="hex-switch"><input type="checkbox" @bind="_userFormPerms.CanAccessShares" /><span class="hex-switch-slider"></span></label>
+                    </div>
+
+                    @if (_userFormPerms.CanAccessShares && !_userFormPerms.IsAdmin)
+                    {
+                        <div>
+                            <label class="hex-label">Allowed Share Paths (optional, comma-separated — blank = all)</label>
+                            <input class="hex-input mono" @bind="_userFormAllowedPaths" placeholder="/DATA/Media, /mnt/NAS-Media" />
+                        </div>
+                    }
+
+                    <div class="hex-pref-row">
+                        <div>
+                            <div style="font-size:13px; font-weight:500;">Access Storage &amp; Drives</div>
+                            <div style="font-size:11.5px; color:var(--text-muted);">View volumes, /mnt/ mounts, and physical drives</div>
+                        </div>
+                        <label class="hex-switch"><input type="checkbox" @bind="_userFormPerms.CanAccessStorage" /><span class="hex-switch-slider"></span></label>
+                    </div>
+
+                    <div class="hex-pref-row">
+                        <div>
+                            <div style="font-size:13px; font-weight:500;">Host SSH Terminal</div>
+                            <div style="font-size:11.5px; color:var(--text-muted);">Allow opening the Linux SSH terminal</div>
+                        </div>
+                        <label class="hex-switch"><input type="checkbox" @bind="_userFormPerms.CanAccessTerminal" /><span class="hex-switch-slider"></span></label>
+                    </div>
+
+                    @if (_editingUserId is not null)
+                    {
+                        <div class="hex-pref-row">
+                            <span style="font-size:13px; font-weight:500;">Account Enabled</span>
+                            <label class="hex-switch"><input type="checkbox" @bind="_userFormEnabled" /><span class="hex-switch-slider"></span></label>
+                        </div>
+                    }
+                </div>
+            </div>
+
+            <div style="padding:14px 22px; border-top:1px solid var(--border-subtle); display:flex; justify-content:flex-end; gap:10px; background:var(--bg-surface-2);">
+                <button class="btn" @onclick="() => _showUserModal = false">Cancel</button>
+                <button class="btn btn-primary" @onclick="SaveUserModal">Save User</button>
+            </div>
+        </div>
+    </div>
+}
 
 @if (_confirmPortChange)
 {
@@ -217,6 +575,15 @@
 }
 
 @code {
+    private static readonly (string Key, string Title, string Summary)[] RemoteProviders =
+    [
+        ("tailscale", "Tailscale", "Private WireGuard mesh VPN with zero open ports"),
+        ("cloudflare", "Cloudflare Tunnel", "Public HTTPS domain via cloudflared container"),
+        ("nginx", "Nginx / Caddy", "Reverse proxy with WebSocket support & custom domain"),
+        ("custom", "WireGuard / Custom", "Any custom remote URL (WireGuard, ZeroTier, DuckDNS)")
+    ];
+
+    private string _tab = "general";
     private string _serverUrl = "";
     private string _selfContainerName = "hexcasa";
     private int _gatewayPort = 80;
@@ -225,31 +592,189 @@
     private bool _testing;
     private ServerConnectionInfo? _connTest;
     private string? _message;
+    private bool _messageError;
     private string? _confirmPower;
+
+    // Remote Access state
+    private RemoteAccessConfig _remoteCfg = new();
+    private TailscaleStatusInfo? _tsStatus;
+    private bool _checkingTs;
+    private bool _installingTs;
+    private string _cfTunnelToken = "";
+    private bool _deployingRemote;
+    private string _proxySnippetTab = "nginx";
+    private bool _testingRemote;
+    private RemoteReachabilityResult? _remoteTestResult;
+
+    // Users & RBAC state
+    private List<HexCasaUser> _users = new();
+    private bool _showUserModal;
+    private string? _editingUserId;
+    private string _userFormUsername = "";
+    private string _userFormDisplayName = "";
+    private string _userFormPassword = "";
+    private bool _userFormEnabled = true;
+    private HexCasaPermissions _userFormPerms = new();
+    private string _userFormAllowedPaths = "";
 
     protected override async Task OnInitializedAsync()
     {
         _serverUrl = Session.ServerUrl;
         _selfContainerName = Session.SelfContainerName;
-        if (Session.IsAuthenticated)
+        _remoteCfg = new RemoteAccessConfig
+        {
+            Enabled = RemoteAccess.Current.Enabled,
+            Provider = RemoteAccess.Current.Provider,
+            PublicUrl = RemoteAccess.Current.PublicUrl,
+            CustomDomain = RemoteAccess.Current.CustomDomain,
+            HexCasaInternalPort = RemoteAccess.Current.HexCasaInternalPort > 0 ? RemoteAccess.Current.HexCasaInternalPort : 80
+        };
+        _users = UserStore.GetAllUsers();
+
+        if (Session.IsAuthenticated && Session.Permissions.IsAdmin)
         {
             _gatewayPort = await Api.GetGatewayPortAsync();
         }
+    }
+
+    private void SelectRemoteProvider(string provider)
+    {
+        _remoteCfg.Provider = provider;
+        if (provider != "none") _remoteCfg.Enabled = true;
+    }
+
+    private async Task CheckTailscaleAsync()
+    {
+        _checkingTs = true;
+        StateHasChanged();
+        _tsStatus = await SshBridge.CheckTailscaleStatusAsync();
+        _checkingTs = false;
+    }
+
+    private async Task InstallTailscaleAsync()
+    {
+        _installingTs = true;
+        StateHasChanged();
+        var (ok, msg) = await SshBridge.InstallTailscaleAsync();
+        _installingTs = false;
+        SetBanner(msg, !ok);
+        if (ok) await CheckTailscaleAsync();
+    }
+
+    private async Task DeployCloudflaredAsync()
+    {
+        _deployingRemote = true;
+        StateHasChanged();
+        var yaml = RemoteAccessService.BuildCloudflaredCompose(_cfTunnelToken);
+        var (ok, msg) = await Api.InstallCustomComposeAsync("cloudflared-hexcasa", yaml, dryRun: false);
+        _deployingRemote = false;
+        _cfTunnelToken = "";
+        SetBanner(ok ? "Cloudflare Tunnel container deployed to CasaOS!" : msg, !ok);
+    }
+
+    private async Task DeployNpmAsync()
+    {
+        _deployingRemote = true;
+        StateHasChanged();
+        var yaml = RemoteAccessService.BuildNginxProxyManagerCompose();
+        var (ok, msg) = await Api.InstallCustomComposeAsync("nginx-proxy-manager", yaml, dryRun: false);
+        _deployingRemote = false;
+        SetBanner(ok ? "Nginx Proxy Manager deployed on port :81!" : msg, !ok);
+    }
+
+    private void SaveRemoteConfig()
+    {
+        RemoteAccess.Save(_remoteCfg);
+        SetBanner($"Saved Remote Access settings ({_remoteCfg.ProviderDisplayName}).", false);
+    }
+
+    private async Task TestRemoteUrlAsync()
+    {
+        _testingRemote = true;
+        StateHasChanged();
+        _remoteTestResult = await RemoteAccess.TestPublicUrlAsync(_remoteCfg.PublicUrl);
+        _testingRemote = false;
+    }
+
+    private void OpenCreateUserModal()
+    {
+        _editingUserId = null;
+        _userFormUsername = "";
+        _userFormDisplayName = "";
+        _userFormPassword = "";
+        _userFormEnabled = true;
+        _userFormPerms = new HexCasaPermissions { CanAccessApps = true, CanAccessShares = true, CanAccessRemote = true };
+        _userFormAllowedPaths = "";
+        _showUserModal = true;
+    }
+
+    private void OpenEditUserModal(HexCasaUser u)
+    {
+        _editingUserId = u.Id;
+        _userFormUsername = u.Username;
+        _userFormDisplayName = u.DisplayName;
+        _userFormPassword = "";
+        _userFormEnabled = u.IsEnabled;
+        _userFormPerms = new HexCasaPermissions
+        {
+            IsAdmin = u.Permissions.IsAdmin,
+            CanAccessApps = u.Permissions.CanAccessApps,
+            CanManageApps = u.Permissions.CanManageApps,
+            CanAccessStorage = u.Permissions.CanAccessStorage,
+            CanAccessShares = u.Permissions.CanAccessShares,
+            CanAccessTerminal = u.Permissions.CanAccessTerminal,
+            CanAccessRemote = u.Permissions.CanAccessRemote,
+            AllowedSharePaths = u.Permissions.AllowedSharePaths.ToList()
+        };
+        _userFormAllowedPaths = string.Join(", ", u.Permissions.AllowedSharePaths);
+        _showUserModal = true;
+    }
+
+    private void SaveUserModal()
+    {
+        _userFormPerms.AllowedSharePaths = _userFormAllowedPaths
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .ToList();
+
+        (bool ok, string msg) res;
+        if (_editingUserId is null)
+        {
+            res = UserStore.CreateUser(_userFormUsername, _userFormDisplayName, _userFormPassword, _userFormPerms);
+        }
+        else
+        {
+            res = UserStore.UpdateUser(_editingUserId, _userFormDisplayName, _userFormEnabled, _userFormPerms, _userFormPassword);
+        }
+
+        SetBanner(res.msg, !res.ok);
+        if (res.ok)
+        {
+            _users = UserStore.GetAllUsers();
+            _showUserModal = false;
+        }
+    }
+
+    private void DeleteUser(HexCasaUser u)
+    {
+        var (ok, msg) = UserStore.DeleteUser(u.Id);
+        SetBanner(msg, !ok);
+        _users = UserStore.GetAllUsers();
     }
 
     private async Task OnHideSelfToggledAsync(ChangeEventArgs e)
     {
         var hide = (bool)(e.Value ?? true);
         await Session.SetHideSelfAsync(hide, _selfContainerName);
-        _message = hide
+        SetBanner(hide
             ? $"'{Session.SelfContainerName}' is now hidden from HexCasa's Apps list (still visible in CasaOS)."
-            : "HexCasa container is now shown in the Apps list.";
+            : "HexCasa container is now shown in the Apps list.", false);
     }
 
     private async Task SaveSelfContainerNameAsync()
     {
         await Session.SetHideSelfAsync(Session.HideSelfInAppsList, _selfContainerName);
-        _message = $"Updated hidden container name to '{Session.SelfContainerName}'.";
+        SetBanner($"Updated hidden container name to '{Session.SelfContainerName}'.", false);
     }
 
     private async Task ConfirmGatewayPortChangeAsync()
@@ -259,7 +784,7 @@
         StateHasChanged();
         var (ok, msg) = await Api.SetGatewayPortAsync(_gatewayPort);
         _savingPort = false;
-        _message = msg;
+        SetBanner(msg, !ok);
         if (ok) _serverUrl = Session.ServerUrl;
     }
 
@@ -282,7 +807,16 @@
         if (_confirmPower is null) return;
         var action = _confirmPower;
         _confirmPower = null;
-        var (_, msg) = await Api.PowerActionAsync(action);
-        _message = msg;
+        var (ok, msg) = await Api.PowerActionAsync(action);
+        SetBanner(msg, !ok);
     }
+
+    private void SetBanner(string msg, bool isError)
+    {
+        _message = msg;
+        _messageError = isError;
+    }
+
+    private string GetServerHost() =>
+        Uri.TryCreate(Session.ServerUrl, UriKind.Absolute, out var u) ? u.Host : "192.168.0.102";
 }

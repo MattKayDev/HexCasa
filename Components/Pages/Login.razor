@@ -1,6 +1,7 @@
 @page "/login"
 @inject CasaOsSessionState Session
 @inject CasaOsApiClient Api
+@inject HexCasaUserStore UserStore
 @inject NavigationManager Nav
 
 <div class="login-backdrop">
@@ -60,8 +61,8 @@
                 </div>
 
                 <div>
-                    <label class="hex-label">CasaOS Username</label>
-                    <input class="hex-input" @bind="_form.Username" placeholder="Enter your CasaOS username" autocomplete="username" />
+                    <label class="hex-label">Username (CasaOS Admin or HexCasa User)</label>
+                    <input class="hex-input" @bind="_form.Username" placeholder="Enter username" autocomplete="username" />
                 </div>
 
                 <div>
@@ -128,7 +129,26 @@
         }
 
         _submitting = true;
-        var (ok, err) = await Api.LoginAsync(_serverUrl, _form.Username.Trim(), _form.Password);
+        var uname = _form.Username.Trim();
+
+        // 1. Check HexCasa-specific user accounts first (enforces Remote Access & RBAC)
+        var (localOk, localUser, localErr) = UserStore.Authenticate(uname, _form.Password, Session.IsRemoteConnection);
+        if (localOk && localUser is not null)
+        {
+            await Session.SetHexCasaUserAuthenticatedAsync(_serverUrl, localUser);
+            _submitting = false;
+            Nav.NavigateTo("/");
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(localErr))
+        {
+            _error = localErr;
+            _submitting = false;
+            return;
+        }
+
+        // 2. Fall back to primary CasaOS Admin login
+        var (ok, err) = await Api.LoginAsync(_serverUrl, uname, _form.Password);
         _submitting = false;
 
         if (ok)
