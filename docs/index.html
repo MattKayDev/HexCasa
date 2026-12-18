@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HexCasa — Interactive HexOS Deck Demo</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-canvas: #0a0a0f;
+      --bg-sidebar: #0f0f16;
+      --bg-surface: #14141e;
+      --bg-surface-2: #1b1b28;
+      --bg-surface-hover: #232334;
+      --border-subtle: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --border-accent: rgba(139, 92, 246, 0.42);
+      --text-primary: #f8fafc;
+      --text-secondary: #a1a1aa;
+      --text-muted: #71717a;
+      --accent: #8b5cf6;
+      --accent-bright: #a78bfa;
+      --accent-dim: rgba(139, 92, 246, 0.16);
+      --green: #22c55e;
+      --green-dim: rgba(34, 197, 94, 0.14);
+      --blue: #3b82f6;
+      --blue-dim: rgba(59, 130, 246, 0.15);
+      --amber: #f59e0b;
+      --amber-dim: rgba(245, 158, 11, 0.15);
+      --red: #ef4444;
+      --red-dim: rgba(239, 68, 68, 0.15);
+      --purple: #c084fc;
+      --purple-dim: rgba(168, 85, 247, 0.16);
+      --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .theme-light {
+      --bg-canvas: #f4f4f8;
+      --bg-sidebar: #ffffff;
+      --bg-surface: #ffffff;
+      --bg-surface-2: #f7f7fb;
+      --bg-surface-hover: #efeff6;
+      --border-subtle: rgba(15, 23, 42, 0.08);
+      --border-strong: rgba(15, 23, 42, 0.16);
+      --text-primary: #111118;
+      --text-secondary: #52525b;
+      --text-muted: #71717a;
+      --accent: #7c3aed;
+      --accent-bright: #6d28d9;
+      --accent-dim: rgba(124, 58, 237, 0.11);
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; height: 100%; font-family: var(--font-sans); background: var(--bg-canvas); color: var(--text-primary); -webkit-font-smoothing: antialiased; }
+    a { color: inherit; text-decoration: none; }
+    button { font-family: inherit; cursor: pointer; }
+    .mono { font-family: var(--font-mono); }
+
+    .hex-shell { display: flex; min-height: 100vh; background: radial-gradient(ellipse 75% 32% at 55% -8%, rgba(139, 92, 246, 0.14), transparent 70%), var(--bg-canvas); color: var(--text-primary); }
+    .hex-sidebar { width: 260px; flex-shrink: 0; background: var(--bg-sidebar); border-right: 1px solid var(--border-subtle); display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh; z-index: 20; }
+    .hex-brand { display: flex; align-items: center; gap: 12px; padding: 20px 20px 16px; border-bottom: 1px solid var(--border-subtle); }
+    .hex-logo-badge { width: 38px; height: 38px; border-radius: 11px; background: linear-gradient(135deg, #a855f7 0%, #7c3aed 55%, #4f46e5 100%); display: flex; align-items: center; justify-content: center; color: #fff; box-shadow: 0 0 24px rgba(139, 92, 246, 0.4); flex-shrink: 0; }
+    .hex-server-pill { margin: 14px 14px 6px; padding: 11px 12px; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 14px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 9px rgba(34, 197, 94, 0.75); flex-shrink: 0; }
+    .status-dot.amber { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
+    .status-dot.muted { background: var(--text-muted); box-shadow: none; }
+    .hex-nav { flex: 1; padding: 8px 12px; display: flex; flex-direction: column; gap: 3px; overflow-y: auto; }
+    .hex-nav-section { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-muted); padding: 14px 12px 6px; }
+    .hex-nav-item { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-radius: 10px; color: var(--text-secondary); font-size: 13.5px; font-weight: 500; border: 1px solid transparent; background: transparent; width: 100%; text-align: left; }
+    .hex-nav-item:hover { background: var(--bg-surface-2); color: var(--text-primary); }
+    .hex-nav-item.active { background: linear-gradient(90deg, rgba(139, 92, 246, 0.22), rgba(139, 92, 246, 0.07)); color: var(--accent-bright); border-color: rgba(139, 92, 246, 0.32); font-weight: 600; }
+    .hex-sidebar-footer { padding: 14px; border-top: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 8px; }
+
+    .hex-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    .hex-topbar { height: 64px; padding: 0 28px; border-bottom: 1px solid var(--border-subtle); background: rgba(10, 10, 15, 0.78); backdrop-filter: blur(16px); display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 15; }
+    .theme-light .hex-topbar { background: rgba(255, 255, 255, 0.86); }
+    .hex-content { flex: 1; padding: 28px; max-width: 1400px; width: 100%; margin: 0 auto; }
+
+    .hex-card { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 18px; padding: 22px 24px; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35); }
+    .hex-hero-card { background: radial-gradient(circle at 100% 0%, rgba(139, 92, 246, 0.18), transparent 48%), linear-gradient(145deg, var(--bg-surface), var(--bg-surface-2)); border: 1px solid rgba(139, 92, 246, 0.24); border-radius: 20px; padding: 24px 26px; }
+    .hex-grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+    .hex-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+    .hex-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 15px; border-radius: 10px; font-size: 13px; font-weight: 500; border: 1px solid var(--border-subtle); background: var(--bg-surface-2); color: var(--text-primary); transition: all 0.15s ease; }
+    .btn:hover:not(:disabled) { background: var(--bg-surface-hover); border-color: var(--border-strong); }
+    .btn-primary { background: linear-gradient(135deg, #9333ea, #7c3aed); color: #fff; border-color: rgba(167, 139, 250, 0.35); font-weight: 600; box-shadow: 0 4px 14px rgba(124, 58, 237, 0.32); }
+    .btn-danger { background: var(--red-dim); color: #f87171; border-color: rgba(239, 68, 68, 0.3); }
+    .btn-sm { padding: 6px 11px; font-size: 12px; }
+
+    .badge { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+    .badge-green { background: var(--green-dim); color: var(--green); }
+    .badge-purple { background: var(--accent-dim); color: var(--accent-bright); }
+    .badge-amber { background: var(--amber-dim); color: var(--amber); }
+    .badge-blue { background: var(--blue-dim); color: #60a5fa; }
+    .badge-muted { background: rgba(161, 161, 170, 0.14); color: var(--text-secondary); }
+    .badge-tbd { font-size: 10px; padding: 2px 7px; border-radius: 6px; background: var(--purple-dim); color: var(--purple); border: 1px solid rgba(168, 85, 247, 0.3); font-weight: 600; }
+    .badge-direct { background: linear-gradient(135deg, rgba(139, 92, 246, 0.24), rgba(34, 197, 94, 0.16)); color: #e9d5ff; border: 1px solid rgba(139, 92, 246, 0.38); }
+
+    .hex-bar-track { width: 100%; height: 8px; background: var(--bg-canvas); border-radius: 999px; overflow: hidden; border: 1px solid var(--border-subtle); }
+    .hex-bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #8b5cf6, #c084fc); transition: width 0.35s ease; }
+
+    .hex-ring-wrap { position: relative; width: 82px; height: 82px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
+    .hex-ring-svg { width: 82px; height: 82px; transform: rotate(-90deg); }
+    .hex-ring-track { fill: none; stroke: var(--bg-surface-2); stroke-width: 7; }
+    .hex-ring-progress { fill: none; stroke: var(--accent); stroke-width: 7; stroke-linecap: round; transition: stroke-dashoffset 0.45s ease; }
+    .hex-ring-label { position: absolute; font-size: 15px; font-weight: 700; font-family: var(--font-mono); }
+
+    .app-card { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+    .app-icon-box { width: 44px; height: 44px; border-radius: 12px; background: var(--bg-surface-2); border: 1px solid var(--border-subtle); display: flex; align-items: center; justify-content: center; overflow: hidden; flex-shrink: 0; font-weight: 700; color: var(--accent-bright); }
+    .app-icon-box img { width: 100%; height: 100%; object-fit: cover; }
+
+    .hex-input { width: 100%; padding: 10px 13px; border-radius: 10px; border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); font-size: 13.5px; font-family: inherit; outline: none; }
+    .hex-code-block { background: #07070b; color: #e4e4e7; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.55; padding: 16px; border-radius: 10px; border: 1px solid var(--border-subtle); overflow: auto; white-space: pre-wrap; margin: 0; }
+    .tbd-hero { background: linear-gradient(135deg, rgba(139, 92, 246, 0.14), rgba(79, 70, 229, 0.08)); border: 1px dashed rgba(167, 139, 250, 0.35); border-radius: 18px; padding: 22px 24px; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+
+    .hex-mobile-bottom-nav { display: none; }
+    @media (max-width: 1100px) { .hex-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .hex-grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 780px) {
+      .hex-sidebar { display: none; }
+      .hex-grid-4, .hex-grid-3, .hex-grid-2 { grid-template-columns: 1fr; }
+      .hex-content { padding: 16px 14px 86px; }
+      .hex-topbar { padding: 0 14px; }
+      .hex-mobile-bottom-nav { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; background: rgba(15, 15, 22, 0.94); backdrop-filter: blur(18px); border-top: 1px solid var(--border-subtle); padding: 8px 6px calc(8px + env(safe-area-inset-bottom)); justify-content: space-around; }
+      .hex-mobile-tab { background: none; border: none; color: var(--text-muted); font-size: 11px; padding: 6px 8px; }
+      .hex-mobile-tab.active { color: var(--accent-bright); font-weight: 600; }
+    }
+  </style>
+</head>
+<body>
+  <div id="root" class="hex-shell">
+    <aside class="hex-sidebar">
+      <div class="hex-brand">
+        <div class="hex-logo-badge">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+            <polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"></polygon>
+            <circle cx="12" cy="12" r="3"></circle>
+          </svg>
+        </div>
+        <div>
+          <div style="font-size:17px; font-weight:700; letter-spacing:-0.03em;">HexCasa</div>
+          <div style="font-size:11px; color:var(--text-muted);">HexOS Deck • CasaOS</div>
+        </div>
+      </div>
+
+      <div class="hex-server-pill">
+        <div style="display:flex; align-items:center; gap:10px;">
+          <span class="status-dot amber"></span>
+          <div>
+            <div style="font-size:13px; font-weight:600;">Demo Server</div>
+            <div class="mono" style="font-size:11px; color:var(--text-muted);">192.168.0.102</div>
+          </div>
+        </div>
+        <span class="badge badge-amber">LIVE DEMO</span>
+      </div>
+
+      <nav class="hex-nav" id="sidebar-nav">
+        <div class="hex-nav-section">Command Deck</div>
+        <button class="hex-nav-item active" data-page="deck">Dashboard</button>
+        <button class="hex-nav-item" data-page="storage">Storage &amp; Drives</button>
+        <button class="hex-nav-item" data-page="folders">Folders &amp; Shares</button>
+        <button class="hex-nav-item" data-page="apps">Apps &amp; Store</button>
+        <div class="hex-nav-section">HexOS Modules</div>
+        <button class="hex-nav-item" data-page="vms"><span>Virtual Machines</span><span class="badge-tbd">TBD</span></button>
+        <button class="hex-nav-item" data-page="backups"><span>Buddy Backup</span><span class="badge-tbd">TBD</span></button>
+        <div class="hex-nav-section">System</div>
+        <button class="hex-nav-item" data-page="terminal"><span>Terminal</span><span class="badge badge-muted" style="font-size:10px;">SSH</span></button>
+        <button class="hex-nav-item" data-page="settings">Settings</button>
+      </nav>
+
+      <div class="hex-sidebar-footer">
+        <a class="btn btn-primary" href="https://github.com/MattKayDev/HexCasa" target="_blank" rel="noopener">GitHub &amp; Install ↗</a>
+      </div>
+    </aside>
+
+    <div class="hex-main">
+      <header class="hex-topbar">
+        <div style="display:flex; align-items:center; gap:12px;">
+          <strong id="page-title" style="font-size:15px;">Command Deck</strong>
+          <span class="badge badge-direct"><span class="status-dot" style="width:6px; height:6px;"></span>Interactive Demo</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <button class="btn btn-sm" id="theme-btn">Toggle Theme</button>
+          <a class="btn btn-sm btn-primary" href="https://github.com/MattKayDev/HexCasa#installation-options" target="_blank" rel="noopener">Install on CasaOS</a>
+        </div>
+      </header>
+
+      <main class="hex-content" id="main-content"></main>
+
+      <nav class="hex-mobile-bottom-nav" id="mobile-nav">
+        <button class="hex-mobile-tab active" data-page="deck">Deck</button>
+        <button class="hex-mobile-tab" data-page="storage">Storage</button>
+        <button class="hex-mobile-tab" data-page="apps">Apps</button>
+        <button class="hex-mobile-tab" data-page="terminal">SSH</button>
+        <button class="hex-mobile-tab" data-page="settings">Settings</button>
+      </nav>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      page: 'deck',
+      cpu: 18,
+      mem: 38,
+      storage: 37,
+      netDown: 4.8,
+      netUp: 1.2,
+      hideSelf: true,
+      apps: [
+        { name: 'plex', title: 'Plex Media Server', port: '32400', running: true, icon: 'https://cdn.jsdelivr.net/gh/IceWhaleTech/CasaOS-AppStore@main/Apps/Plex/icon.png' },
+        { name: 'immich', title: 'Immich', port: '2283', running: true, icon: 'https://cdn.jsdelivr.net/gh/IceWhaleTech/CasaOS-AppStore@main/Apps/Immich/icon.png' },
+        { name: 'jellyfin', title: 'Jellyfin', port: '8096', running: true, icon: 'https://cdn.jsdelivr.net/gh/IceWhaleTech/CasaOS-AppStore@main/Apps/Jellyfin/icon.png' },
+        { name: 'home-assistant', title: 'Home Assistant', port: '8123', running: true, icon: 'https://cdn.jsdelivr.net/gh/IceWhaleTech/CasaOS-AppStore@main/Apps/HomeAssistant/icon.png' },
+        { name: 'adguard-home', title: 'AdGuard Home', port: '3000', running: true, icon: 'https://cdn.jsdelivr.net/gh/IceWhaleTech/CasaOS-AppStore@main/Apps/AdGuardHome/icon.png' },
+        { name: 'syncthing', title: 'Syncthing', port: '8384', running: false, icon: 'https://cdn.jsdelivr.net/gh/IceWhaleTech/CasaOS-AppStore@main/Apps/Syncthing/icon.png' },
+        { name: 'hexcasa', title: 'HexCasa', port: '80', running: true, icon: '' }
+      ],
+      mounts: [
+        { mp: '/mnt/NAS-Media', src: '//192.168.0.50/Media', fs: 'CIFS', used: '3.42 TB', free: '4.58 TB', total: '8.00 TB', pct: 43, health: 'Healthy' },
+        { mp: '/mnt/Backups-NFS', src: '192.168.0.50:/export/backups', fs: 'NFS', used: '1.12 TB', free: '2.88 TB', total: '4.00 TB', pct: 28, health: 'Healthy' },
+        { mp: '/', src: '/dev/nvme0n1p3', fs: 'EXT4', used: '88.4 GB', free: '149.6 GB', total: '238.0 GB', pct: 37, health: 'Healthy' }
+      ],
+      drives: [
+        { path: '/dev/nvme0n1', model: 'WDC PC SN720 256GB', size: '256 GB', temp: '38°C', power: 'NVMe SSD' },
+        { path: '/dev/sda', model: 'Seagate Exos X18 16TB', size: '16.0 TB', temp: '33°C', power: 'Standby (Sleeping)' },
+        { path: '/dev/sdb', model: 'Seagate Exos X18 16TB', size: '16.0 TB', temp: '34°C', power: 'Active / Idle' }
+      ],
+      termLog: "HexCasa Interactive Web SSH Demo\nConnected to ubuntu@192.168.0.102\nType 'df -h', 'lsblk', 'docker ps', or 'uptime' below.\n\nubuntu@casaos:/DATA$ "
+    };
+
+    const titles = {
+      deck: 'Command Deck',
+      storage: 'Storage & Drives',
+      folders: 'Folders & Shares',
+      apps: 'Apps & App Center',
+      vms: 'Virtual Machines',
+      backups: 'Buddy Backup',
+      terminal: 'Host Terminal (SSH)',
+      settings: 'System Settings'
+    };
+
+    function ringSvg(pct) {
+      const c = 213.63;
+      const off = (c * (1 - Math.min(100, Math.max(0, pct)) / 100)).toFixed(1);
+      return `<div class="hex-ring-wrap"><svg class="hex-ring-svg" viewBox="0 0 82 82"><circle class="hex-ring-track" cx="41" cy="41" r="34"></circle><circle class="hex-ring-progress" cx="41" cy="41" r="34" stroke-dasharray="${c}" stroke-dashoffset="${off}"></circle></svg><span class="hex-ring-label">${Math.round(pct)}%</span></div>`;
+    }
+
+    function visibleApps() {
+      return state.apps.filter(a => !(state.hideSelf && a.name === 'hexcasa'));
+    }
+
+    function render() {
+      document.getElementById('page-title').textContent = titles[state.page] || 'HexCasa';
+      document.querySelectorAll('[data-page]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.page === state.page);
+      });
+
+      const el = document.getElementById('main-content');
+      if (state.page === 'deck') {
+        const apps = visibleApps();
+        el.innerHTML = `
+          <div style="display:flex; flex-direction:column; gap:22px;">
+            <div class="hex-hero-card" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:16px;">
+              <div style="display:flex; align-items:center; gap:16px;">
+                <div class="hex-logo-badge" style="width:52px; height:52px; border-radius:15px;">
+                  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"></polygon><circle cx="12" cy="12" r="3"></circle></svg>
+                </div>
+                <div>
+                  <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                    <h1 style="margin:0; font-size:22px;">casaos-nas</h1>
+                    <span class="badge badge-direct"><span class="status-dot" style="width:6px; height:6px;"></span>Direct</span>
+                    <span class="badge badge-muted mono">CasaOS v0.4.15</span>
+                  </div>
+                  <div style="font-size:13px; color:var(--text-secondary); margin-top:4px;" class="mono">http://192.168.0.102:90 • Debian 12 (x86_64)</div>
+                </div>
+              </div>
+              <div style="display:flex; gap:8px;">
+                <button class="btn" onclick="go('storage')">Storage</button>
+                <button class="btn btn-primary" onclick="go('apps')">+ Add App</button>
+              </div>
+            </div>
+
+            <div class="hex-grid-4">
+              <div class="hex-card" style="display:flex; align-items:center; gap:16px;">${ringSvg(state.cpu)}<div><div style="font-size:12.5px; color:var(--text-secondary);">CPU Usage</div><div style="font-weight:600; margin-top:3px;">8 Cores</div><div class="mono" style="font-size:12px; color:var(--text-muted);">42°C</div></div></div>
+              <div class="hex-card" style="display:flex; align-items:center; gap:16px;">${ringSvg(state.mem)}<div><div style="font-size:12.5px; color:var(--text-secondary);">Memory</div><div class="mono" style="font-weight:600; margin-top:3px;">6.1 GB</div><div class="mono" style="font-size:12px; color:var(--text-muted);">of 16.0 GB</div></div></div>
+              <div class="hex-card" style="display:flex; align-items:center; gap:16px;">${ringSvg(state.storage)}<div><div style="font-size:12.5px; color:var(--text-secondary);">Storage</div><div class="mono" style="font-weight:600; margin-top:3px;">88.4 GB</div><div class="mono" style="font-size:12px; color:var(--text-muted);">of 238 GB</div></div></div>
+              <div class="hex-card" style="display:flex; flex-direction:column; justify-content:center;"><div style="display:flex; justify-content:space-between; margin-bottom:8px;"><span style="font-size:12.5px; color:var(--text-secondary);">Network</span><span class="badge badge-purple mono">eth0</span></div><div class="mono" style="font-size:18px; font-weight:700;">↓ ${state.netDown.toFixed(1)} MB/s</div><div class="mono" style="font-size:12px; color:var(--text-muted); margin-top:4px;">↑ ${state.netUp.toFixed(1)} MB/s</div></div>
+            </div>
+
+            <div class="hex-card">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
+                <div><h2 style="margin:0; font-size:16px;">Installed Apps</h2><p style="margin:3px 0 0; font-size:12.5px; color:var(--text-secondary);">${apps.filter(a=>a.running).length} running • ${apps.length} shown</p></div>
+                <button class="btn btn-sm" onclick="go('apps')">Manage All →</button>
+              </div>
+              <div class="hex-grid-3">
+                ${apps.map(a => `
+                  <div class="app-card">
+                    <div style="display:flex; align-items:center; gap:12px;">
+                      <div class="app-icon-box">${a.icon ? `<img src="${a.icon}" alt="${a.title}"/>` : a.title[0]}</div>
+                      <div><div style="font-weight:600; font-size:14.5px;">${a.title}</div><div style="display:flex; align-items:center; gap:6px; margin-top:3px;"><span class="status-dot ${a.running ? '' : 'muted'}" style="width:7px; height:7px;"></span><span style="font-size:12px; color:var(--text-secondary);">${a.running ? 'Running' : 'Stopped'}</span><span class="mono" style="font-size:11px; color:var(--text-muted);">:${a.port}</span></div></div>
+                    </div>
+                    <div style="display:flex; justify-content:space-between; padding-top:8px; border-top:1px solid var(--border-subtle);">
+                      <button class="btn btn-sm btn-primary" onclick="toggleApp('${a.name}')">${a.running ? 'Stop' : 'Start'}</button>
+                      <button class="btn btn-sm" onclick="go('apps')">Edit YAML</button>
+                    </div>
+                  </div>`).join('')}
+              </div>
+            </div>
+          </div>`;
+      } else if (state.page === 'storage') {
+        el.innerHTML = `
+          <div style="display:flex; flex-direction:column; gap:20px;">
+            <div class="hex-card">
+              <h2 style="margin:0 0 14px; font-size:16px;">Mounted Shares (/mnt/) &amp; Storage Details</h2>
+              <div class="hex-grid-2">
+                ${state.mounts.map(m => `
+                  <div style="padding:16px; border-radius:14px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); display:flex; flex-direction:column; gap:10px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center;"><strong class="mono">${m.mp}</strong><div style="display:flex; gap:6px;"><span class="badge badge-blue mono">${m.fs}</span><span class="badge badge-green">${m.health}</span></div></div>
+                    <div class="mono" style="font-size:11.5px; color:var(--text-muted);">Source: ${m.src}</div>
+                    <div class="hex-bar-track"><div class="hex-bar-fill" style="width:${m.pct}%"></div></div>
+                    <div class="mono" style="display:flex; justify-content:space-between; font-size:12px; color:var(--text-secondary);"><span>Used: ${m.used}</span><span style="color:var(--green);">Free: ${m.free}</span><span>Total: ${m.total}</span></div>
+                  </div>`).join('')}
+              </div>
+            </div>
+            <div class="hex-card">
+              <h2 style="margin:0 0 14px; font-size:16px;">Physical Drives &amp; 16TB HDD Spindown Control (SSH)</h2>
+              <div style="display:flex; flex-direction:column; gap:10px;">
+                ${state.drives.map((d, i) => `
+                  <div style="padding:14px 16px; border-radius:12px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                    <div><strong class="mono">${d.path}</strong> <span style="margin-left:8px;">${d.model}</span><div class="mono" style="font-size:12px; color:var(--text-muted);">${d.size} • ${d.temp}</div></div>
+                    <div style="display:flex; align-items:center; gap:8px;">
+                      <span class="badge ${d.power.includes('Standby') ? 'badge-purple' : 'badge-green'}">${d.power}</span>
+                      ${d.path.includes('sd') ? `<button class="btn btn-sm btn-primary" onclick="spinToggle(${i})">${d.power.includes('Standby') ? 'Wake' : 'Spin Down'}</button>` : ''}
+                    </div>
+                  </div>`).join('')}
+              </div>
+            </div>
+          </div>`;
+      } else if (state.page === 'apps') {
+        const apps = visibleApps();
+        el.innerHTML = `
+          <div class="hex-card">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:16px;">
+              <div><h2 style="margin:0; font-size:16px;">Installed Apps (${apps.length})</h2><p style="margin:3px 0 0; font-size:12.5px; color:var(--text-secondary);">Full Visual + Docker Compose YAML editor, 1-Click App Store &amp; Custom Installer in live Blazor app</p></div>
+              <a class="btn btn-primary btn-sm" href="https://github.com/MattKayDev/HexCasa#installation-options" target="_blank">Deploy Live Instance</a>
+            </div>
+            <div class="hex-grid-3">
+              ${apps.map(a => `
+                <div class="app-card">
+                  <div style="display:flex; align-items:center; gap:12px;">
+                    <div class="app-icon-box">${a.icon ? `<img src="${a.icon}" alt="${a.title}"/>` : a.title[0]}</div>
+                    <div><strong>${a.title}</strong><div class="mono" style="font-size:12px; color:var(--text-muted);">:${a.port} • ${a.running ? 'Running' : 'Stopped'}</div></div>
+                  </div>
+                  <div style="display:flex; justify-content:space-between; padding-top:8px; border-top:1px solid var(--border-subtle);">
+                    <button class="btn btn-sm ${a.running ? 'btn-danger' : 'btn-primary'}" onclick="toggleApp('${a.name}')">${a.running ? 'Stop' : 'Start'}</button>
+                    <span class="badge badge-muted">Compose v2</span>
+                  </div>
+                </div>`).join('')}
+            </div>
+          </div>`;
+      } else if (state.page === 'folders') {
+        el.innerHTML = `<div class="hex-card"><h2 style="margin:0 0 12px; font-size:16px;">Folders &amp; SMB Network Shares</h2><p style="color:var(--text-secondary); font-size:13px;">In the live Blazor app, browse <span class="mono">/DATA</span> &amp; <span class="mono">/mnt</span>, create folders, and manage Samba shares directly via CasaOS API.</p><div class="hex-grid-3" style="margin-top:16px;"><div class="app-card"><strong>Media</strong><span class="mono" style="font-size:12px; color:var(--text-muted);">smb://192.168.0.102/Media</span><span class="badge badge-green">Private</span></div><div class="app-card"><strong>Backups</strong><span class="mono" style="font-size:12px; color:var(--text-muted);">smb://192.168.0.102/Backups</span><span class="badge badge-green">Private</span></div><div class="app-card"><strong>Public</strong><span class="mono" style="font-size:12px; color:var(--text-muted);">smb://192.168.0.102/Public</span><span class="badge badge-amber">Guest</span></div></div></div>`;
+      } else if (state.page === 'vms') {
+        el.innerHTML = `<div class="tbd-hero"><div><div style="display:flex; align-items:center; gap:10px; margin-bottom:8px;"><h1 style="margin:0; font-size:20px;">Virtual Machines</h1><span class="badge-tbd">TBD — PLANNED</span></div><p style="margin:0; font-size:13.5px; color:var(--text-secondary); max-width:700px;">One-click appliance VMs (Home Assistant OS, Ubuntu Server, Windows 11) staged for a future KVM/libvirt companion bridge.</p></div></div>`;
+      } else if (state.page === 'backups') {
+        el.innerHTML = `<div class="tbd-hero"><div><div style="display:flex; align-items:center; gap:10px; margin-bottom:8px;"><h1 style="margin:0; font-size:20px;">Buddy Backup</h1><span class="badge-tbd">TBD — PLANNED</span></div><p style="margin:0; font-size:13.5px; color:var(--text-secondary); max-width:700px;">Encrypted peer-to-peer cross-server backups staged for future Restic/Tailscale integration.</p></div></div>`;
+      } else if (state.page === 'terminal') {
+        el.innerHTML = `
+          <div class="hex-card" style="display:flex; flex-direction:column; gap:12px;">
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              ${['df -h','lsblk','docker ps','uptime','clear'].map(c => `<button class="btn btn-sm mono" onclick="runTerm('${c}')">${c}</button>`).join('')}
+            </div>
+            <pre class="hex-code-block" id="term-pre" style="min-height:300px; max-height:46vh;">${state.termLog}</pre>
+            <form onsubmit="event.preventDefault(); const i=document.getElementById('term-in'); runTerm(i.value); i.value='';" style="display:flex; gap:8px;">
+              <input id="term-in" class="hex-input mono" placeholder="Try df -h, lsblk, docker ps, uptime..." autocomplete="off" />
+              <button class="btn btn-primary" type="submit">Send</button>
+            </form>
+          </div>`;
+      } else if (state.page === 'settings') {
+        el.innerHTML = `
+          <div class="hex-grid-2">
+            <div class="hex-card">
+              <h2 style="margin:0 0 12px; font-size:16px;">Deck Preferences</h2>
+              <div style="display:flex; justify-content:space-between; align-items:center; padding:10px 0; border-bottom:1px solid var(--border-subtle);">
+                <div><div style="font-size:13.5px; font-weight:500;">Hide HexCasa from Apps List</div><div style="font-size:12px; color:var(--text-secondary);">Hides the HexCasa container inside HexCasa only</div></div>
+                <button class="btn btn-sm ${state.hideSelf ? 'btn-primary' : ''}" onclick="state.hideSelf=!state.hideSelf; render();">${state.hideSelf ? 'Hidden (ON)' : 'Visible (OFF)'}</button>
+              </div>
+              <div style="display:flex; justify-content:space-between; align-items:center; padding:12px 0 0;">
+                <div><div style="font-size:13.5px; font-weight:500;">Install HexCasa OS (CasaOS :90 + HexCasa :80)</div><div class="mono" style="font-size:11.5px; color:var(--text-muted); margin-top:4px;">curl -fsSL https://raw.githubusercontent.com/MattKayDev/HexCasa/main/deploy/os-installer/install.sh | sudo bash</div></div>
+              </div>
+            </div>
+            <div class="hex-card">
+              <h2 style="margin:0 0 12px; font-size:16px;">Two Releases, One Codebase</h2>
+              <p style="font-size:13px; color:var(--text-secondary); line-height:1.6;">Install HexCasa as a standalone CasaOS app on port <span class="mono">5080</span>, or run the full HexCasa OS installer to put HexCasa on port <span class="mono">80</span> and CasaOS on port <span class="mono">90</span>.</p>
+              <a class="btn btn-primary" href="https://github.com/MattKayDev/HexCasa/releases" target="_blank" rel="noopener">View Releases on GitHub ↗</a>
+            </div>
+          </div>`;
+      }
+    }
+
+    function go(p) { state.page = p; render(); }
+    function toggleApp(name) { const a = state.apps.find(x => x.name === name); if (a) a.running = !a.running; render(); }
+    function spinToggle(i) { state.drives[i].power = state.drives[i].power.includes('Standby') ? 'Active / Idle' : 'Standby (Sleeping)'; render(); }
+    function runTerm(cmd) {
+      const c = (cmd || '').trim();
+      if (c === 'clear') { state.termLog = 'ubuntu@casaos:/DATA$ '; render(); return; }
+      const out = c === 'df -h' ? 'Filesystem      Size  Used Avail Use% Mounted on\n/dev/nvme0n1p3  238G   88G  150G  37% /\n//192.168.0.50  8.0T  3.4T  4.6T  43% /mnt/NAS-Media\n'
+        : c === 'lsblk' ? 'NAME        SIZE TYPE MOUNTPOINTS\nnvme0n1     256G disk /\nsda          16T disk /mnt/NAS-Media\nsdb          16T disk /mnt/Backups\n'
+        : c === 'docker ps' ? 'CONTAINER ID   IMAGE                        STATUS     NAMES\n8e7b02a1f4c0   ghcr.io/mattkaydev/hexcasa   Up 2 days  hexcasa\na1b2c3d4e5f6   plexinc/pms-docker           Up 4 days  plex\n'
+        : c === 'uptime' ? ' 06:35:00 up 14 days, 2:18, 1 user, load average: 0.21, 0.29, 0.25\n'
+        : c ? `demo: ran '${c}'\n` : '';
+      state.termLog += `${c}\n${out}ubuntu@casaos:/DATA$ `;
+      render();
+      const pre = document.getElementById('term-pre');
+      if (pre) pre.scrollTop = pre.scrollHeight;
+    }
+
+    document.querySelectorAll('[data-page]').forEach(btn => btn.addEventListener('click', () => go(btn.dataset.page)));
+    document.getElementById('theme-btn').addEventListener('click', () => document.getElementById('root').classList.toggle('theme-light'));
+    setInterval(() => {
+      state.cpu = Math.max(6, Math.min(62, state.cpu + (Math.random() - 0.5) * 6));
+      state.netDown = Math.max(0.4, state.netDown + (Math.random() - 0.5) * 2.5);
+      state.netUp = Math.max(0.2, state.netUp + (Math.random() - 0.5) * 0.8);
+      if (state.page === 'deck') render();
+    }, 3000);
+    render();
+  </script>
+</body>
+</html>
