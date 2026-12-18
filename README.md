@@ -11,13 +11,19 @@ A **HexOS-inspired Command Deck Web UI** built in **Blazor (.NET 10)** that runs
 ### Command Deck (Dashboard)
 ![HexCasa Command Deck](docs/screenshots/dashboard.png)
 
-### Apps & App Center
+### Apps, App Center & Live Update Checks
 ![HexCasa Apps](docs/screenshots/apps.png)
 
-### Storage, `/mnt/` Mounted Shares & Drive Power Control
+### Real-Time Per-App Resource Usage (CPU, RAM & Storage)
+![HexCasa App Usage](docs/screenshots/usage.png)
+
+### Full File Manager & SMB Network Shares
+![HexCasa File Manager](docs/screenshots/file-manager.png)
+
+### Storage, Persistent `/mnt/` Mounts & Persistent HDD Power / SMART
 ![HexCasa Storage](docs/screenshots/storage.png)
 
-### Host Terminal (SSH) & Mobile View
+### Host Terminal (SSH) & iPhone / Mobile Deck
 | Host Terminal (SSH) | iPhone / Mobile Deck |
 | :---: | :---: |
 | ![HexCasa Terminal](docs/screenshots/terminal.png) | <img src="docs/screenshots/mobile.png" alt="HexCasa Mobile" width="280" /> |
@@ -25,13 +31,15 @@ A **HexOS-inspired Command Deck Web UI** built in **Blazor (.NET 10)** that runs
 ---
 
 ## Features
-- **HexOS Command Deck:** Obsidian & purple dark theme (with Light Mode toggle), live CPU / Memory / Storage / Network circular gauges, customizable widget visibility & ordering, and mobile-first iPhone navigation.
-- **Apps & App Center:** View, start, stop, restart, remove, and inspect live container logs; edit any app with **Visual Settings** or raw **Docker Compose YAML**; install 1-click or customized apps from CasaOS App Stores (or deploy custom Compose stacks).
-- **Storage, `/mnt/` Mounting & Drive Control:** Mount SMB/CIFS, NFS, or local partitions directly into `/mnt/` without a terminal, inspect capacity & health, and optionally connect via an in-memory **SSH Drive Bridge** for `hdparm` spindown timers, APM noise/power control, and wake diagnostics.
-- **Folders & SMB Shares:** Browse host directories (`/DATA`, `/mnt`, `/`) and manage Samba shares.
+
+- **HexOS Command Deck:** Obsidian & purple dark theme (with Light Mode toggle), custom HexCasa logo, live CPU / Memory / Storage / Network circular gauges (clickable into Usage), customizable widget visibility & ordering, Hide TBD Features toggle, and mobile-first iPhone Safari UX (no auto-zoom).
+- **Real-Time Per-App Usage:** Live per-container **CPU %**, **RAM (MB/GB & % of host)**, and **Storage / AppData** breakdown via CasaOS's native container usage API with configurable refresh rates (`2s`–`30s` or paused).
+- **Full File Manager & SMB Shares:** Browse `/DATA`, `/mnt`, and host directories with clickable breadcrumbs, search, sort, and List/Grid views; **upload** multi-file batches, **stream downloads & image previews** through HexCasa's token-authenticated proxy, **edit text/YAML/config files inline**, create files/folders, rename, copy/cut/paste across folders, bulk delete, and manage **CasaOS Samba (SMB) shares** in one place.
+- **Apps & App Center:** Start, stop, restart, remove, and inspect live container logs; edit any app with **Visual Settings** (including **App Icon URL** with live preview and **Check port conflicts** toggle) or raw **Docker Compose YAML**; install 1-click or customized apps from CasaOS App Stores; track live **App Deployment Progress**; and run **running-only update checks** with 1-click **Update / Update All**.
+- **Storage, Persistent `/mnt/` Mounts & HDD Control:** Mount SMB/CIFS, NFS, or local partitions directly into `/mnt/` without a terminal — with optional **Persist across reboots (`/etc/fstab`)** using `0600` credential files and `x-systemd.automount`; inspect accurate root `/` + mounted capacity; and connect via an in-memory **SSH Drive Bridge** for **persistent `/etc/hdparm.conf` spindown & APM** (bound by `/dev/disk/by-id`), wake diagnostics, and **full non-waking SMART health** (`smartctl -n standby`).
+- **Remote Access & Multi-User RBAC:** Provider-agnostic Remote Access setup (**Tailscale**, **Cloudflare Tunnel**, **Nginx/Caddy Reverse Proxy**, or **WireGuard/Custom**) plus HexCasa-managed users with PBKDF2-SHA256 credentials and granular permissions (Admin, Apps, Storage, Shares, Terminal, Remote Access).
 - **Built-In Host Terminal (SSH):** Interactive Linux shell right from HexCasa with mobile quick-command chips.
-- **Expert Mode & Self-Hiding:** Jump straight into native CasaOS anytime, move CasaOS's Gateway port from Settings, and hide the HexCasa container from HexCasa's own Apps list (while keeping it visible in CasaOS).
-- **HexOS Modules (TBD):** Virtual Machines and Buddy Backup screens staged for future companion bridges.
+- **Expert Mode, Self-Hiding & Versioning:** Jump straight into native CasaOS anytime, move CasaOS's Gateway port from Settings, hide the HexCasa container from HexCasa's own Apps list, and check for new HexCasa releases right from Settings.
 
 ---
 
@@ -68,7 +76,7 @@ curl -fsSL https://raw.githubusercontent.com/MattKayDev/HexCasa/main/deploy/os-i
 
 #### Useful Installer Flags
 ```bash
-# Custom ports + pre-install hdparm & smartmontools for HDD spindown control
+# Custom ports + pre-install hdparm & smartmontools for HDD spindown & SMART health
 curl -fsSL https://raw.githubusercontent.com/MattKayDev/HexCasa/main/deploy/os-installer/install.sh | sudo bash -s -- --port 80 --casaos-port 90 --with-hdparm
 ```
 
@@ -76,8 +84,8 @@ curl -fsSL https://raw.githubusercontent.com/MattKayDev/HexCasa/main/deploy/os-i
 | :--- | :--- | :--- |
 | `--port` | `80` | Port for HexCasa Web UI |
 | `--casaos-port` | `90` | Port for CasaOS backend gateway |
-| `--tag` | `latest` | Docker image tag (e.g. `v1.0.0`) |
-| `--with-hdparm` | `false` | Installs `hdparm` & `smartmontools` for HDD spindown |
+| `--tag` | `latest` | Docker image tag (e.g. `v1.3.0`) |
+| `--with-hdparm` | `false` | Installs `hdparm` & `smartmontools` for persistent HDD spindown & SMART |
 | `--dry-run` | `false` | Preview configuration without modifying the host |
 
 #### Uninstall HexCasa OS Frontend
