@@ -1540,13 +1540,45 @@ public class CasaOsApiClient
 
             foreach (var item in data.EnumerateArray())
             {
-                var name = GetString(item, "name").TrimStart('/');
-                if (string.IsNullOrWhiteSpace(name)) continue;
-
-                var title = item.TryGetProperty("title", out var tElem)
-                    ? FormatHelpers.PickLocalized(tElem, name)
-                    : name;
                 var icon = GetString(item, "icon");
+                var title = item.TryGetProperty("title", out var tElem)
+                    ? FormatHelpers.PickLocalized(tElem, "")
+                    : "";
+
+                // CasaOS DockerStatsModel has { icon, title, data, previous } (no top-level "name")
+                JsonElement statsObj = default;
+                bool hasStats = false;
+                JsonDocument? nestedStatsDoc = null;
+                if (item.TryGetProperty("data", out var dElem))
+                {
+                    if (dElem.ValueKind == JsonValueKind.Object)
+                    {
+                        statsObj = dElem;
+                        hasStats = true;
+                    }
+                    else if (dElem.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(dElem.GetString()))
+                    {
+                        try
+                        {
+                            nestedStatsDoc = JsonDocument.Parse(dElem.GetString()!);
+                            statsObj = nestedStatsDoc.RootElement;
+                            hasStats = statsObj.ValueKind == JsonValueKind.Object;
+                        }
+                        catch { }
+                    }
+                }
+
+                var name = GetString(item, "name").TrimStart('/');
+                if (string.IsNullOrWhiteSpace(name) && hasStats)
+                    name = GetString(statsObj, "name").TrimStart('/');
+                if (string.IsNullOrWhiteSpace(name))
+                    name = title;
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    nestedStatsDoc?.Dispose();
+                    continue;
+                }
+                if (string.IsNullOrWhiteSpace(title)) title = name;
 
                 double cpuPct = 0;
                 ulong memUsed = 0;
@@ -1554,7 +1586,7 @@ public class CasaOsApiClient
                 ulong netRx = 0;
                 ulong netTx = 0;
 
-                if (item.TryGetProperty("data", out var statsObj) && statsObj.ValueKind == JsonValueKind.Object)
+                if (hasStats)
                 {
                     if (statsObj.TryGetProperty("memory_stats", out var memStats) && memStats.ValueKind == JsonValueKind.Object)
                     {
@@ -1578,9 +1610,27 @@ public class CasaOsApiClient
                         if (onlineCpus <= 0) onlineCpus = 1;
 
                         JsonElement preCpu = default;
-                        bool hasPre = statsObj.TryGetProperty("precpu_stats", out preCpu) && preCpu.ValueKind == JsonValueKind.Object;
-                        if (!hasPre && item.TryGetProperty("pre", out var preObj) && preObj.ValueKind == JsonValueKind.Object)
-                            hasPre = preObj.TryGetProperty("cpu_stats", out preCpu) && preCpu.ValueKind == JsonValueKind.Object;
+                        bool hasPre = false;
+                        JsonDocument? nestedPrevDoc = null;
+
+                        if (item.TryGetProperty("previous", out var prevElem) || item.TryGetProperty("pre", out prevElem))
+                        {
+                            if (prevElem.ValueKind == JsonValueKind.Object && prevElem.TryGetProperty("cpu_stats", out preCpu) && preCpu.ValueKind == JsonValueKind.Object)
+                                hasPre = true;
+                            else if (prevElem.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(prevElem.GetString()))
+                            {
+                                try
+                                {
+                                    nestedPrevDoc = JsonDocument.Parse(prevElem.GetString()!);
+                                    if (nestedPrevDoc.RootElement.TryGetProperty("cpu_stats", out preCpu) && preCpu.ValueKind == JsonValueKind.Object)
+                                        hasPre = true;
+                                }
+                                catch { }
+                            }
+                        }
+
+                        if (!hasPre && statsObj.TryGetProperty("precpu_stats", out preCpu) && preCpu.ValueKind == JsonValueKind.Object)
+                            hasPre = true;
 
                         if (hasPre)
                         {
@@ -1596,6 +1646,7 @@ public class CasaOsApiClient
                                 cpuPct = Math.Round((cpuDelta / sysDelta) * onlineCpus * 100.0, 1);
                             }
                         }
+                        nestedPrevDoc?.Dispose();
                     }
 
                     if (statsObj.TryGetProperty("networks", out var nets) && nets.ValueKind == JsonValueKind.Object)
@@ -1617,10 +1668,12 @@ public class CasaOsApiClient
                     memLimit = GetULong(item, "mem_limit", "limit");
                 }
 
+                nestedStatsDoc?.Dispose();
+
                 list.Add(new AppResourceUsage
                 {
                     Name = name,
-                    Title = string.IsNullOrWhiteSpace(title) ? name : title,
+                    Title = title,
                     Icon = icon,
                     CpuPercent = cpuPct,
                     MemoryUsedBytes = memUsed,
