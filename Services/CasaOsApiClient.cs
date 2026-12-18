@@ -613,7 +613,7 @@ public class CasaOsApiClient
         }
     }
 
-    public async Task<(bool Ok, string Message)> SaveComposeYamlAsync(string appName, string yaml, bool dryRun = false)
+    public async Task<(bool Ok, string Message)> SaveComposeYamlAsync(string appName, string yaml, bool dryRun = false, bool checkPortConflict = false)
     {
         if (_session.IsDemoMode)
         {
@@ -628,7 +628,7 @@ public class CasaOsApiClient
         try
         {
             using var content = new StringContent(yaml, Encoding.UTF8, "application/yaml");
-            var query = $"dry_run={(dryRun ? "true" : "false")}&check_port_conflict=false";
+            var query = $"dry_run={(dryRun ? "true" : "false")}&check_port_conflict={(checkPortConflict ? "true" : "false")}";
             var resp = await SendAuthorizedAsync(
                 HttpMethod.Put,
                 $"/v2/app_management/compose/{Uri.EscapeDataString(appName)}?{query}",

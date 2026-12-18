@@ -521,9 +521,15 @@
             }
 
             <div style="padding:14px 22px; border-top:1px solid var(--border-subtle); display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; background:var(--bg-surface-2);">
-                <button class="btn btn-sm" disabled="@(_loadingEdit || _savingEdit)" @onclick="() => SaveEditAsync(dryRun: true)">
-                    Validate YAML
-                </button>
+                <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                    <button class="btn btn-sm" disabled="@(_loadingEdit || _savingEdit)" @onclick="() => SaveEditAsync(dryRun: true)">
+                        Validate YAML
+                    </button>
+                    <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--text-secondary); cursor:pointer;">
+                        <input type="checkbox" @bind="_editCheckPortConflict" />
+                        Check port conflicts
+                    </label>
+                </div>
                 <div style="display:flex; gap:8px;">
                     <button class="btn" @onclick="CloseEditModal">Cancel</button>
                     <button class="btn btn-primary" disabled="@(_loadingEdit || _savingEdit)" @onclick="() => SaveEditAsync(dryRun: false)">
@@ -782,6 +788,7 @@
     private EditableComposeSettings _editSettings = new();
     private bool _loadingEdit;
     private bool _savingEdit;
+    private bool _editCheckPortConflict;
     private string? _editFeedback;
     private bool _editFeedbackIsError;
 
@@ -1054,6 +1061,7 @@
         _editTab = "visual";
         _editFeedback = null;
         _editFeedbackIsError = false;
+        _editCheckPortConflict = false;
         _loadingEdit = true;
         StateHasChanged();
 
@@ -1124,7 +1132,7 @@
                 : _editYaml;
             _editYaml = finalYaml;
 
-            var (ok, msg) = await Api.SaveComposeYamlAsync(_editApp.Name, finalYaml, dryRun);
+            var (ok, msg) = await Api.SaveComposeYamlAsync(_editApp.Name, finalYaml, dryRun, _editCheckPortConflict);
             _editFeedback = msg;
             _editFeedbackIsError = !ok;
 
