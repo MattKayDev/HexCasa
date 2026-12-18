@@ -11,6 +11,7 @@ public class EditableComposeSettings
     public string Restart { get; set; } = "unless-stopped";
     public string WebUiPort { get; set; } = string.Empty;
     public string WebUiIndex { get; set; } = "/";
+    public string Icon { get; set; } = string.Empty;
     public string NetworkMode { get; set; } = string.Empty;
     public List<PortMappingRow> Ports { get; set; } = new();
     public List<VolumeMappingRow> Volumes { get; set; } = new();
@@ -57,6 +58,7 @@ public static class ComposeYamlHelper
             {
                 result.WebUiPort = GetScalar(xCasa, "port_map");
                 result.WebUiIndex = GetScalar(xCasa, "index");
+                result.Icon = GetScalar(xCasa, "icon");
                 if (string.IsNullOrWhiteSpace(selectedService))
                     selectedService = GetScalar(xCasa, "main");
             }
@@ -215,6 +217,8 @@ public static class ComposeYamlHelper
             }
             if (!string.IsNullOrWhiteSpace(settings.WebUiIndex))
                 SetScalar(xCasa, "index", settings.WebUiIndex.Trim());
+            if (!string.IsNullOrWhiteSpace(settings.Icon))
+                SetScalar(xCasa, "icon", settings.Icon.Trim());
         }
 
         if (TryGetMap(root, "services", out var services) &&
