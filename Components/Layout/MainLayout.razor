@@ -1,6 +1,6 @@
 ﻿@inherits LayoutComponentBase
 @inject CasaOsSessionState Session
-@inject CasaOsApiClient Api
+@inject ISystemBackend Api
 @inject RemoteAccessService RemoteAccess
 @inject AppVersionService AppVersion
 @inject NavigationManager Nav
@@ -173,7 +173,7 @@
                     }
                 </nav>
 
-                @if (Session.Permissions.IsAdmin)
+                @if (Session.Permissions.IsAdmin && Api.Backend.SupportsExpertModeUrl)
                 {
                     <div class="hex-sidebar-footer">
                         <a class="btn" href="@Session.ServerUrl" target="_blank" rel="noopener noreferrer" style="width:100%; justify-content:space-between;">

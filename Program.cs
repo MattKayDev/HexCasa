@@ -23,6 +23,16 @@ builder.Services.AddSingleton<HexCasaUserStore>();
 builder.Services.AddSingleton<FileDownloadTokenStore>();
 builder.Services.AddScoped<CasaOsSessionState>();
 builder.Services.AddScoped<CasaOsApiClient>();
+builder.Services.AddScoped<OctoHomeNativeBackend>();
+builder.Services.AddScoped<ISystemBackend>(sp =>
+{
+    var mode = Environment.GetEnvironmentVariable("HEXCASA_BACKEND")
+        ?? builder.Configuration["HexCasa:BackendMode"]
+        ?? "CasaOs";
+    return mode.Equals("OctoHome", StringComparison.OrdinalIgnoreCase)
+        ? sp.GetRequiredService<OctoHomeNativeBackend>()
+        : sp.GetRequiredService<CasaOsApiClient>();
+});
 builder.Services.AddScoped<SshDriveControlService>();
 builder.Services.AddScoped<SshTerminalService>();
 

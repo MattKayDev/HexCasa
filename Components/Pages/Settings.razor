@@ -1,6 +1,6 @@
 @page "/settings"
 @inject CasaOsSessionState Session
-@inject CasaOsApiClient Api
+@inject ISystemBackend Api
 @inject RemoteAccessService RemoteAccess
 @inject HexCasaUserStore UserStore
 @inject SshDriveControlService SshBridge
@@ -45,8 +45,8 @@
             <div class="hex-card">
                 <div class="hex-card-header">
                     <div>
-                        <h2 class="hex-card-title">CasaOS Backend Connection</h2>
-                        <p class="hex-card-subtitle">Underlying CasaOS instance powering this HexOS deck</p>
+                        <h2 class="hex-card-title">System Backend (@Api.Backend.DisplayName)</h2>
+                        <p class="hex-card-subtitle">@Api.Backend.Description</p>
                     </div>
                     <span class="badge @(Session.IsDemoMode ? "badge-amber" : "badge-green")">@(Session.IsDemoMode ? "Demo Mode" : "Live")</span>
                 </div>
