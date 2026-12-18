@@ -143,7 +143,10 @@
                 <h2 class="hex-card-title">Storage Pools &amp; Volumes</h2>
                 <p class="hex-card-subtitle">@_volumes.Count active local volume(s) from CasaOS <span class="mono">/v1/storage</span></p>
             </div>
-            <button class="btn btn-sm" @onclick="() => _showWizardTbd = true">+ Create Pool <span class="badge-tbd" style="margin-left:4px;">TBD</span></button>
+            @if (!Session.HideTbdFeatures)
+            {
+                <button class="btn btn-sm" @onclick="() => _showWizardTbd = true">+ Create Pool <span class="badge-tbd" style="margin-left:4px;">TBD</span></button>
+            }
         </div>
 
         @if (_volumes.Count == 0)
@@ -300,18 +303,21 @@
     </div>
 
     @* HexOS Automated Pool Wizard (TBD) *@
-    <div class="tbd-hero">
-        <div>
-            <div style="display:flex; align-items:center; gap:10px; margin-bottom:6px;">
-                <strong style="font-size:15px;">HexOS Automated Pool Expansion &amp; SMART Scrubbing</strong>
-                <span class="badge-tbd">TBD</span>
+    @if (!Session.HideTbdFeatures)
+    {
+        <div class="tbd-hero">
+            <div>
+                <div style="display:flex; align-items:center; gap:10px; margin-bottom:6px;">
+                    <strong style="font-size:15px;">HexOS Automated Pool Expansion &amp; SMART Scrubbing</strong>
+                    <span class="badge-tbd">TBD</span>
+                </div>
+                <p style="margin:0; font-size:13px; color:var(--text-secondary); max-width:720px; line-height:1.55;">
+                    One-click MergerFS pool creation, automated redundancy recommendations, and scheduled SMART/scrub health checks will be wired to CasaOS <span class="mono">/v2/local_storage/merge</span> in a future milestone.
+                </p>
             </div>
-            <p style="margin:0; font-size:13px; color:var(--text-secondary); max-width:720px; line-height:1.55;">
-                One-click MergerFS pool creation, automated redundancy recommendations, and scheduled SMART/scrub health checks will be wired to CasaOS <span class="mono">/v2/local_storage/merge</span> in a future milestone.
-            </p>
+            <a class="btn btn-sm" href="@Session.ServerUrl" target="_blank" rel="noopener noreferrer">Manage in CasaOS</a>
         </div>
-        <a class="btn btn-sm" href="@Session.ServerUrl" target="_blank" rel="noopener noreferrer">Manage in CasaOS</a>
-    </div>
+    }
 </div>
 
 @* SSH Host Bridge Connection Modal (with OS-Level Security Warning) *@

@@ -235,21 +235,24 @@
                                 <span style="font-size:12px; color:var(--text-secondary);">Network shares &amp; files</span>
                             </a>
 
-                            <a href="/vms" class="hex-card-interactive" style="padding:15px; border-radius:13px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); display:flex; flex-direction:column; gap:5px;">
-                                <div style="display:flex; justify-content:space-between; align-items:center;">
-                                    <strong style="font-size:13.5px;">VMs</strong>
-                                    <span class="badge-tbd">TBD</span>
-                                </div>
-                                <span style="font-size:12px; color:var(--text-secondary);">Virtual machines</span>
-                            </a>
+                            @if (!Session.HideTbdFeatures)
+                            {
+                                <a href="/vms" class="hex-card-interactive" style="padding:15px; border-radius:13px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); display:flex; flex-direction:column; gap:5px;">
+                                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                                        <strong style="font-size:13.5px;">VMs</strong>
+                                        <span class="badge-tbd">TBD</span>
+                                    </div>
+                                    <span style="font-size:12px; color:var(--text-secondary);">Virtual machines</span>
+                                </a>
 
-                            <a href="/backups" class="hex-card-interactive" style="padding:15px; border-radius:13px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); display:flex; flex-direction:column; gap:5px;">
-                                <div style="display:flex; justify-content:space-between; align-items:center;">
-                                    <strong style="font-size:13.5px;">Buddy Backup</strong>
-                                    <span class="badge-tbd">TBD</span>
-                                </div>
-                                <span style="font-size:12px; color:var(--text-secondary);">Off-site peer sync</span>
-                            </a>
+                                <a href="/backups" class="hex-card-interactive" style="padding:15px; border-radius:13px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); display:flex; flex-direction:column; gap:5px;">
+                                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                                        <strong style="font-size:13.5px;">Buddy Backup</strong>
+                                        <span class="badge-tbd">TBD</span>
+                                    </div>
+                                    <span style="font-size:12px; color:var(--text-secondary);">Off-site peer sync</span>
+                                </a>
+                            }
                         </div>
                     </div>
                 }

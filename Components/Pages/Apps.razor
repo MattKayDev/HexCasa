@@ -809,6 +809,7 @@
         string.Equals(GetAppUpgradeState(app), "updating", StringComparison.OrdinalIgnoreCase);
 
     private bool IsAppUpgradable(InstalledApp app) =>
+        app.IsRunning &&
         string.Equals(GetAppUpgradeState(app), "idle", StringComparison.OrdinalIgnoreCase);
 
     private List<InstalledApp> UpgradableVisibleApps =>
@@ -860,6 +861,7 @@
 
     protected override async Task OnInitializedAsync()
     {
+        _statusFilter = Session.DefaultAppsFilter;
         if (!Session.IsAuthenticated) return;
         await LoadInstalledAsync();
 
@@ -908,11 +910,11 @@
         }
         else if (readyCount > 0)
         {
-            _bannerMessage = $"Found {readyCount} app update(s) available!";
+            _bannerMessage = $"Found {readyCount} running app update(s) available!";
         }
         else
         {
-            _bannerMessage = "All installed apps are up to date.";
+            _bannerMessage = "All running apps are up to date.";
         }
     }
 
