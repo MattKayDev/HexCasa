@@ -1,17 +1,13 @@
 @page "/login"
 @inject CasaOsSessionState Session
 @inject CasaOsApiClient Api
+@inject HexCasaUserStore UserStore
 @inject NavigationManager Nav
 
 <div class="login-backdrop">
     <div class="login-card">
         <div style="display:flex; align-items:center; gap:14px; margin-bottom:24px;">
-            <div class="hex-logo-badge" style="width:44px; height:44px;">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3">
-                    <polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"></polygon>
-                    <circle cx="12" cy="12" r="3"></circle>
-                </svg>
-            </div>
+            <HexCasaLogo Size="48" />
             <div>
                 <h1 style="margin:0; font-size:22px; font-weight:700; letter-spacing:-0.02em;">HexCasa</h1>
                 <div style="font-size:13px; color:var(--text-secondary);">HexOS Command Deck for CasaOS</div>
@@ -60,8 +56,8 @@
                 </div>
 
                 <div>
-                    <label class="hex-label">CasaOS Username</label>
-                    <input class="hex-input" @bind="_form.Username" placeholder="Enter your CasaOS username" autocomplete="username" />
+                    <label class="hex-label">Username (CasaOS Admin or HexCasa User)</label>
+                    <input class="hex-input" @bind="_form.Username" placeholder="Enter username" autocomplete="username" />
                 </div>
 
                 <div>
@@ -128,7 +124,26 @@
         }
 
         _submitting = true;
-        var (ok, err) = await Api.LoginAsync(_serverUrl, _form.Username.Trim(), _form.Password);
+        var uname = _form.Username.Trim();
+
+        // 1. Check HexCasa-specific user accounts first (enforces Remote Access & RBAC)
+        var (localOk, localUser, localErr) = UserStore.Authenticate(uname, _form.Password, Session.IsRemoteConnection);
+        if (localOk && localUser is not null)
+        {
+            await Session.SetHexCasaUserAuthenticatedAsync(_serverUrl, localUser);
+            _submitting = false;
+            Nav.NavigateTo("/");
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(localErr))
+        {
+            _error = localErr;
+            _submitting = false;
+            return;
+        }
+
+        // 2. Fall back to primary CasaOS Admin login
+        var (ok, err) = await Api.LoginAsync(_serverUrl, uname, _form.Password);
         _submitting = false;
 
         if (ok)

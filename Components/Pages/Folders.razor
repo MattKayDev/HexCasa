@@ -2,6 +2,15 @@
 @inject CasaOsSessionState Session
 @inject CasaOsApiClient Api
 
+@if (!Session.Permissions.IsAdmin && !Session.Permissions.CanAccessShares)
+{
+    <div class="hex-card" style="text-align:center; padding:44px 20px;">
+        <h2 style="margin:0 0 8px;">Access Restricted</h2>
+        <p style="color:var(--text-secondary); font-size:13.5px; margin:0;">Your HexCasa account does not have permission to access Folders &amp; Shares.</p>
+    </div>
+    return;
+}
+
 <div style="display:flex; flex-direction:column; gap:22px;">
     <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px;">
         <div>
@@ -182,14 +191,26 @@
         await Task.WhenAll(LoadSharesAsync(), NavigateFolderAsync(initialPath));
     }
 
-    private async Task LoadSharesAsync() => _shares = await Api.GetSambaSharesAsync();
+    private async Task LoadSharesAsync()
+    {
+        var all = await Api.GetSambaSharesAsync();
+        _shares = all.Where(s => Session.Permissions.IsPathAllowed(s.Path)).ToList();
+    }
 
     private async Task NavigateFolderAsync(string path)
     {
-        _currentPath = string.IsNullOrWhiteSpace(path) ? "/" : path;
+        var target = string.IsNullOrWhiteSpace(path) ? "/" : path;
+        if (!Session.Permissions.IsPathAllowed(target))
+        {
+            var fallback = Session.Permissions.AllowedSharePaths.FirstOrDefault() ?? "/DATA";
+            _statusMsg = $"Access restricted to allowed share paths ({string.Join(", ", Session.Permissions.AllowedSharePaths)}).";
+            target = fallback;
+        }
+        _currentPath = target;
         _loadingFolder = true;
         StateHasChanged();
-        _entries = await Api.GetFoldersAsync(_currentPath);
+        var entries = await Api.GetFoldersAsync(_currentPath);
+        _entries = entries.Where(e => Session.Permissions.IsPathAllowed(e.Path)).ToList();
         _loadingFolder = false;
     }
 
