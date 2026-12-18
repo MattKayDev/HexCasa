@@ -2,6 +2,7 @@
 @inject CasaOsSessionState Session
 @inject CasaOsApiClient Api
 @inject NavigationManager Nav
+@implements IDisposable
 
 @if (!Session.Permissions.IsAdmin && !Session.Permissions.CanAccessApps)
 {
@@ -50,6 +51,55 @@
             </button>
         </div>
     </div>
+
+    @if (_deployJob is not null)
+    {
+        <div class="hex-card" style="padding:16px 20px; border-color:@(_deployJob.State == "error" ? "rgba(239,68,68,0.45)" : _deployJob.State == "done" ? "rgba(34,197,94,0.45)" : "var(--border-accent)"); display:flex; flex-direction:column; gap:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                <div style="display:flex; align-items:center; gap:10px;">
+                    <span class="status-dot @(_deployJob.State == "done" ? "" : _deployJob.State == "error" ? "red" : "amber")"></span>
+                    <div>
+                        <strong style="font-size:14.5px;">@_deployJob.ActionLabel: @_deployJob.AppTitle</strong>
+                        <div style="font-size:12px; color:var(--text-secondary); margin-top:2px;">
+                            @_deployJob.StatusText
+                            <span class="mono" style="margin-left:8px; color:var(--text-muted);">@((int)(DateTime.Now - _deployJob.StartedAt).TotalSeconds)s</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    @if (_deployJob.State == "done" && _deployJob.InstalledApp is not null)
+                    {
+                        var url = _deployJob.InstalledApp.GetLaunchUrl(Session.ServerUrl);
+                        if (!string.IsNullOrWhiteSpace(url))
+                        {
+                            <a class="btn btn-sm btn-primary" href="@url" target="_blank" rel="noopener noreferrer">Open @_deployJob.AppTitle ↗</a>
+                        }
+                    }
+                    @if (_deployJob.InstalledApp is not null)
+                    {
+                        <button class="btn btn-sm" @onclick="() => OpenLogsAsync(_deployJob.InstalledApp)">View Logs</button>
+                    }
+                    @if (_deployJob.State != "working")
+                    {
+                        <button class="btn btn-sm btn-ghost" @onclick="() => _deployJob = null">Dismiss</button>
+                    }
+                </div>
+            </div>
+
+            <div class="hex-bar-track" style="height:7px;">
+                <div class="hex-bar-fill @(_deployJob.State == "working" ? "hex-bar-indeterminate" : _deployJob.State == "error" ? "danger" : "")"
+                     style="width:@(_deployJob.ProgressPercent)%"></div>
+            </div>
+
+            @if (_deployJob.IsHiddenBySelfFilter)
+            {
+                <div style="font-size:12px; color:var(--amber);">
+                    Note: <span class="mono">@_deployJob.AppName</span> is hidden from HexCasa's Apps list because <strong>Settings → Hide HexCasa from Apps List</strong> is enabled (it is running normally on CasaOS).
+                </div>
+            }
+        </div>
+    }
 
     @if (_tab == "installed" && UpgradableVisibleApps.Count > 0 && (Session.Permissions.IsAdmin || Session.Permissions.CanManageApps))
     {
@@ -731,6 +781,23 @@
     private List<InstalledApp> UpgradableVisibleApps =>
         _installed.Where(a => !Session.ShouldHideApp(a) && IsAppUpgradable(a)).ToList();
 
+    // Live Deployment Progress Tracker
+    private DeployJobState? _deployJob;
+    private CancellationTokenSource? _deployPollCts;
+
+    private class DeployJobState
+    {
+        public string AppName { get; set; } = "";
+        public string AppTitle { get; set; } = "";
+        public string ActionLabel { get; set; } = "Installing";
+        public string StatusText { get; set; } = "Starting...";
+        public string State { get; set; } = "working"; // working, done, error
+        public int ProgressPercent { get; set; } = 25;
+        public DateTime StartedAt { get; set; } = DateTime.Now;
+        public InstalledApp? InstalledApp { get; set; }
+        public bool IsHiddenBySelfFilter { get; set; }
+    }
+
     private List<InstalledApp> FilteredInstalled => _installed
         .Where(a => !Session.ShouldHideApp(a))
         .Where(a => string.IsNullOrWhiteSpace(_search) ||
@@ -947,9 +1014,10 @@
 
         if (ok && !dryRun)
         {
-            _bannerMessage = msg;
-            _installed = await Api.GetInstalledAppsAsync();
+            var appName = _editApp.Name;
+            var appTitle = _editApp.Title;
             CloseEditModal();
+            StartDeploymentTracker(appName, appTitle, "Applying Settings");
         }
     }
 
@@ -988,13 +1056,17 @@
     {
         _installingId = app.Id;
         var (ok, msg) = await Api.InstallStoreAppAsync(app);
-        _bannerMessage = msg;
+        _installingId = null;
         if (ok)
         {
             app.IsInstalled = true;
-            _installed = await Api.GetInstalledAppsAsync();
+            _tab = "installed";
+            StartDeploymentTracker(app.Id, app.Title, "Installing");
         }
-        _installingId = null;
+        else
+        {
+            _bannerMessage = msg;
+        }
     }
 
     private async Task OpenLogsAsync(InstalledApp app)
@@ -1094,10 +1166,9 @@
 
         if (ok && !dryRun)
         {
-            _bannerMessage = msg;
             _showInstallModal = false;
             _tab = "installed";
-            _installed = await Api.GetInstalledAppsAsync();
+            StartDeploymentTracker(name, name, "Installing");
         }
     }
 
@@ -1189,5 +1260,87 @@
         _store = await Api.GetAppStoreAsync();
         _storeLoaded = true;
         _syncingStores = false;
+    }
+
+    private void StartDeploymentTracker(string appName, string appTitle, string actionLabel)
+    {
+        _deployPollCts?.Cancel();
+        _deployPollCts?.Dispose();
+        _deployPollCts = new CancellationTokenSource();
+        var ct = _deployPollCts.Token;
+
+        _deployJob = new DeployJobState
+        {
+            AppName = appName,
+            AppTitle = string.IsNullOrWhiteSpace(appTitle) ? appName : appTitle,
+            ActionLabel = actionLabel,
+            StatusText = "Compose stack submitted to CasaOS — pulling image & creating containers...",
+            State = "working",
+            ProgressPercent = 30,
+            StartedAt = DateTime.Now
+        };
+        StateHasChanged();
+
+        _ = TrackDeploymentLoopAsync(appName, ct);
+    }
+
+    private async Task TrackDeploymentLoopAsync(string appName, CancellationToken ct)
+    {
+        const int maxPolls = 45; // ~90 seconds
+        for (int attempt = 1; attempt <= maxPolls && !ct.IsCancellationRequested; attempt++)
+        {
+            try { await Task.Delay(2000, ct); } catch (OperationCanceledException) { return; }
+
+            var apps = await Api.GetInstalledAppsAsync();
+            var match = apps.FirstOrDefault(a =>
+                a.Name.Equals(appName, StringComparison.OrdinalIgnoreCase) ||
+                a.StoreAppId.Equals(appName, StringComparison.OrdinalIgnoreCase));
+
+            await InvokeAsync(() =>
+            {
+                _installed = apps;
+                if (_deployJob is null) return;
+
+                if (match is not null)
+                {
+                    _deployJob.InstalledApp = match;
+                    _deployJob.IsHiddenBySelfFilter = Session.ShouldHideApp(match);
+
+                    if (match.IsRunning)
+                    {
+                        _deployJob.State = "done";
+                        _deployJob.ProgressPercent = 100;
+                        _deployJob.StatusText = $"Running and ready{(string.IsNullOrWhiteSpace(match.Port) ? "" : $" on port :{match.Port}")}.";
+                        Session.AddNotification("Deployment Complete", $"{_deployJob.AppTitle} is now running.", "success");
+                        StateHasChanged();
+                        _deployPollCts?.Cancel();
+                        return;
+                    }
+
+                    _deployJob.ProgressPercent = Math.Min(90, 45 + attempt * 3);
+                    _deployJob.StatusText = $"Container detected (status: {match.Status}) — waiting for startup...";
+                }
+                else
+                {
+                    _deployJob.ProgressPercent = Math.Min(75, 30 + attempt * 2);
+                    _deployJob.StatusText = "Pulling Docker image & initializing container on CasaOS...";
+                }
+
+                if (attempt == maxPolls && _deployJob.State == "working")
+                {
+                    _deployJob.State = "error";
+                    _deployJob.ProgressPercent = 100;
+                    _deployJob.StatusText = "Timed out waiting for container to report 'running'. Click Refresh or check logs.";
+                }
+
+                StateHasChanged();
+            });
+        }
+    }
+
+    public void Dispose()
+    {
+        _deployPollCts?.Cancel();
+        _deployPollCts?.Dispose();
     }
 }
