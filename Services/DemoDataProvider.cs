@@ -572,26 +572,177 @@ public static class DemoDataProvider
         return list;
     }
 
+    private static readonly Dictionary<string, List<FileSystemEntry>> DemoFs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["/DATA"] =
+        [
+            new() { Name = "AppData", Path = "/DATA/AppData", IsDir = true, Modified = DateTime.Now.AddHours(-2) },
+            new() { Name = "Backups", Path = "/DATA/Backups", IsDir = true, Modified = DateTime.Now.AddDays(-1) },
+            new() { Name = "Downloads", Path = "/DATA/Downloads", IsDir = true, Modified = DateTime.Now.AddHours(-6) },
+            new() { Name = "Media", Path = "/DATA/Media", IsDir = true, Modified = DateTime.Now.AddHours(-1) },
+            new() { Name = "Shared", Path = "/DATA/Shared", IsDir = true, Modified = DateTime.Now.AddDays(-3) },
+            new() { Name = "README.md", Path = "/DATA/README.md", IsDir = false, Size = 312, Modified = DateTime.Now.AddHours(-4) }
+        ],
+        ["/DATA/Media"] =
+        [
+            new() { Name = "Movies", Path = "/DATA/Media/Movies", IsDir = true, Modified = DateTime.Now.AddDays(-2) },
+            new() { Name = "TV Shows", Path = "/DATA/Media/TV Shows", IsDir = true, Modified = DateTime.Now.AddHours(-5) },
+            new() { Name = "Photos", Path = "/DATA/Media/Photos", IsDir = true, Modified = DateTime.Now.AddHours(-12) },
+            new() { Name = "notes.txt", Path = "/DATA/Media/notes.txt", IsDir = false, Size = 128, Modified = DateTime.Now.AddDays(-1) }
+        ],
+        ["/mnt"] =
+        [
+            new() { Name = "NAS-Media", Path = "/mnt/NAS-Media", IsDir = true, Modified = DateTime.Now.AddHours(-3) },
+            new() { Name = "Backups-NFS", Path = "/mnt/Backups-NFS", IsDir = true, Modified = DateTime.Now.AddDays(-2) }
+        ]
+    };
+
+    private static readonly Dictionary<string, string> DemoFileContents = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["/DATA/README.md"] = "# HexCasa Server Storage\n\nWelcome to your HexCasa File Manager.\nUse this panel to upload, download, edit, rename, copy, move, and share files over SMB.\n",
+        ["/DATA/Media/notes.txt"] = "Media library notes (Demo Mode).\nYou can edit and save text/config files directly in HexCasa.\n"
+    };
+
+    private static string NormalizeDir(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || path == "/") return "/";
+        return path.TrimEnd('/');
+    }
+
+    private static string ParentDir(string path)
+    {
+        var norm = NormalizeDir(path);
+        var idx = norm.LastIndexOf('/');
+        return idx <= 0 ? "/" : norm[..idx];
+    }
+
     public static List<FileSystemEntry> GetFolders(string path)
     {
-        if (path == "/DATA" || path == "/")
+        var key = NormalizeDir(path);
+        if (key == "/")
         {
             return
             [
-                new() { Name = "AppData", Path = "/DATA/AppData", IsDir = true, Modified = DateTime.Now.AddHours(-2) },
-                new() { Name = "Backups", Path = "/DATA/Backups", IsDir = true, Modified = DateTime.Now.AddDays(-1) },
-                new() { Name = "Downloads", Path = "/DATA/Downloads", IsDir = true, Modified = DateTime.Now.AddHours(-6) },
-                new() { Name = "Media", Path = "/DATA/Media", IsDir = true, Modified = DateTime.Now.AddHours(-1) },
-                new() { Name = "Shared", Path = "/DATA/Shared", IsDir = true, Modified = DateTime.Now.AddDays(-3) }
+                new() { Name = "DATA", Path = "/DATA", IsDir = true, Modified = DateTime.Now.AddHours(-1) },
+                new() { Name = "mnt", Path = "/mnt", IsDir = true, Modified = DateTime.Now.AddHours(-3) }
             ];
         }
+        if (DemoFs.TryGetValue(key, out var list))
+            return list.OrderByDescending(e => e.IsDir).ThenBy(e => e.Name).ToList();
 
-        return
-        [
-            new() { Name = "Movies", Path = $"{path.TrimEnd('/')}/Movies", IsDir = true, Modified = DateTime.Now.AddDays(-2) },
-            new() { Name = "TV Shows", Path = $"{path.TrimEnd('/')}/TV Shows", IsDir = true, Modified = DateTime.Now.AddHours(-5) },
-            new() { Name = "Photos", Path = $"{path.TrimEnd('/')}/Photos", IsDir = true, Modified = DateTime.Now.AddHours(-12) },
-            new() { Name = "README.txt", Path = $"{path.TrimEnd('/')}/README.txt", IsDir = false, Size = 2048, Modified = DateTime.Now.AddDays(-4) }
-        ];
+        return [];
+    }
+
+    public static void CreateDemoFolder(string fullPath)
+    {
+        var norm = NormalizeDir(fullPath);
+        var parent = ParentDir(norm);
+        var name = Path.GetFileName(norm);
+        if (!DemoFs.TryGetValue(parent, out var list))
+        {
+            list = [];
+            DemoFs[parent] = list;
+        }
+        if (!list.Any(e => e.Path.Equals(norm, StringComparison.OrdinalIgnoreCase)))
+            list.Add(new FileSystemEntry { Name = name, Path = norm, IsDir = true, Modified = DateTime.Now });
+        DemoFs.TryAdd(norm, []);
+    }
+
+    public static void CreateDemoFile(string fullPath, string content = "", ulong? size = null)
+    {
+        var norm = NormalizeDir(fullPath);
+        var parent = ParentDir(norm);
+        var name = Path.GetFileName(norm);
+        if (!DemoFs.TryGetValue(parent, out var list))
+        {
+            list = [];
+            DemoFs[parent] = list;
+        }
+        list.RemoveAll(e => e.Path.Equals(norm, StringComparison.OrdinalIgnoreCase));
+        var bytes = size ?? (ulong)System.Text.Encoding.UTF8.GetByteCount(content);
+        list.Add(new FileSystemEntry { Name = name, Path = norm, IsDir = false, Size = bytes, Modified = DateTime.Now });
+        DemoFileContents[norm] = content;
+    }
+
+    public static string GetDemoFileContent(string fullPath) =>
+        DemoFileContents.TryGetValue(NormalizeDir(fullPath), out var txt)
+            ? txt
+            : $"# Demo preview for {Path.GetFileName(fullPath)}\n";
+
+    public static byte[] GetDemoFileBytes(string fullPath) =>
+        System.Text.Encoding.UTF8.GetBytes(GetDemoFileContent(fullPath));
+
+    public static void SaveDemoFileContent(string fullPath, string content) =>
+        CreateDemoFile(fullPath, content);
+
+    public static void RenameDemoPath(string oldPath, string newPath)
+    {
+        var oldNorm = NormalizeDir(oldPath);
+        var newNorm = NormalizeDir(newPath);
+        var parent = ParentDir(oldNorm);
+        if (DemoFs.TryGetValue(parent, out var list))
+        {
+            var entry = list.FirstOrDefault(e => e.Path.Equals(oldNorm, StringComparison.OrdinalIgnoreCase));
+            if (entry is not null)
+            {
+                entry.Name = Path.GetFileName(newNorm);
+                entry.Path = newNorm;
+                entry.Modified = DateTime.Now;
+            }
+        }
+        if (DemoFileContents.Remove(oldNorm, out var txt))
+            DemoFileContents[newNorm] = txt;
+        if (DemoFs.Remove(oldNorm, out var children))
+            DemoFs[newNorm] = children;
+    }
+
+    public static void DeleteDemoPaths(IEnumerable<string> paths)
+    {
+        foreach (var p in paths)
+        {
+            var norm = NormalizeDir(p);
+            var parent = ParentDir(norm);
+            if (DemoFs.TryGetValue(parent, out var list))
+                list.RemoveAll(e => e.Path.Equals(norm, StringComparison.OrdinalIgnoreCase));
+            DemoFs.Remove(norm);
+            DemoFileContents.Remove(norm);
+        }
+    }
+
+    public static void OperateDemoFiles(string op, IEnumerable<string> sources, string destDir)
+    {
+        var destNorm = NormalizeDir(destDir);
+        if (!DemoFs.TryGetValue(destNorm, out var destList))
+        {
+            destList = [];
+            DemoFs[destNorm] = destList;
+        }
+        foreach (var src in sources)
+        {
+            var srcNorm = NormalizeDir(src);
+            var srcParent = ParentDir(srcNorm);
+            if (!DemoFs.TryGetValue(srcParent, out var srcList)) continue;
+            var entry = srcList.FirstOrDefault(e => e.Path.Equals(srcNorm, StringComparison.OrdinalIgnoreCase));
+            if (entry is null) continue;
+
+            var newPath = $"{destNorm}/{entry.Name}";
+            destList.RemoveAll(e => e.Path.Equals(newPath, StringComparison.OrdinalIgnoreCase));
+            destList.Add(new FileSystemEntry
+            {
+                Name = entry.Name,
+                Path = newPath,
+                IsDir = entry.IsDir,
+                Size = entry.Size,
+                Modified = DateTime.Now
+            });
+            if (DemoFileContents.TryGetValue(srcNorm, out var txt))
+                DemoFileContents[newPath] = txt;
+
+            if (op.Equals("move", StringComparison.OrdinalIgnoreCase))
+            {
+                srcList.Remove(entry);
+                DemoFileContents.Remove(srcNorm);
+            }
+        }
     }
 }

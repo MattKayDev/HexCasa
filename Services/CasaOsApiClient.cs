@@ -1047,8 +1047,9 @@ public class CasaOsApiClient
     {
         if (_session.IsDemoMode)
         {
+            DemoDataProvider.CreateDemoFolder(path);
             _session.AddNotification("Folder Created", $"Created {path} (Demo)", "success");
-            return (true, "OK");
+            return (true, "Folder created (Demo).");
         }
 
         try
@@ -1063,6 +1064,198 @@ public class CasaOsApiClient
         catch (Exception ex)
         {
             return (false, ex.Message);
+        }
+    }
+
+    public async Task<(bool Ok, string Message)> CreateFileAsync(string path)
+    {
+        if (_session.IsDemoMode)
+        {
+            DemoDataProvider.CreateDemoFile(path, "");
+            return (true, "File created (Demo).");
+        }
+
+        try
+        {
+            var payload = JsonSerializer.Serialize(new { path });
+            using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+            var resp = await SendAuthorizedAsync(HttpMethod.Post, "/v1/file", content);
+            var body = await resp.Content.ReadAsStringAsync();
+            if (resp.IsSuccessStatusCode) return (true, "File created.");
+            return (false, ExtractMessage(body) ?? $"HTTP {(int)resp.StatusCode}");
+        }
+        catch (Exception ex)
+        {
+            return (false, ex.Message);
+        }
+    }
+
+    public async Task<(bool Ok, string Content, string? Error)> GetFileContentAsync(string path)
+    {
+        if (_session.IsDemoMode)
+            return (true, DemoDataProvider.GetDemoFileContent(path), null);
+
+        try
+        {
+            var resp = await SendAuthorizedAsync(HttpMethod.Get, $"/v1/file/content?path={Uri.EscapeDataString(path)}");
+            var body = await resp.Content.ReadAsStringAsync();
+            if (!resp.IsSuccessStatusCode)
+                return (false, "", ExtractMessage(body) ?? $"HTTP {(int)resp.StatusCode}");
+
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.TryGetProperty("data", out var data))
+                return (true, data.ValueKind == JsonValueKind.String ? data.GetString() ?? "" : data.ToString(), null);
+            return (true, body, null);
+        }
+        catch (Exception ex)
+        {
+            return (false, "", ex.Message);
+        }
+    }
+
+    public async Task<(bool Ok, string Message)> SaveFileContentAsync(string path, string textContent)
+    {
+        if (_session.IsDemoMode)
+        {
+            DemoDataProvider.SaveDemoFileContent(path, textContent);
+            return (true, "File saved (Demo).");
+        }
+
+        try
+        {
+            var payload = JsonSerializer.Serialize(new { path, content = textContent });
+            using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+            var resp = await SendAuthorizedAsync(HttpMethod.Put, "/v1/file", content);
+            var body = await resp.Content.ReadAsStringAsync();
+            if (resp.IsSuccessStatusCode) return (true, "File saved.");
+            return (false, ExtractMessage(body) ?? $"HTTP {(int)resp.StatusCode}");
+        }
+        catch (Exception ex)
+        {
+            return (false, ex.Message);
+        }
+    }
+
+    public async Task<(bool Ok, string Message)> RenamePathAsync(string oldPath, string newPath)
+    {
+        if (_session.IsDemoMode)
+        {
+            DemoDataProvider.RenameDemoPath(oldPath, newPath);
+            return (true, "Renamed successfully (Demo).");
+        }
+
+        try
+        {
+            var payload = JsonSerializer.Serialize(new { old_path = oldPath, new_path = newPath });
+            using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+            var resp = await SendAuthorizedAsync(HttpMethod.Put, "/v1/file/name", content);
+            var body = await resp.Content.ReadAsStringAsync();
+            if (resp.IsSuccessStatusCode) return (true, "Renamed successfully.");
+            return (false, ExtractMessage(body) ?? $"HTTP {(int)resp.StatusCode}");
+        }
+        catch (Exception ex)
+        {
+            return (false, ex.Message);
+        }
+    }
+
+    public async Task<(bool Ok, string Message)> DeletePathsAsync(IEnumerable<string> paths)
+    {
+        var list = paths.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct().ToList();
+        if (list.Count == 0) return (false, "No items selected.");
+
+        if (_session.IsDemoMode)
+        {
+            DemoDataProvider.DeleteDemoPaths(list);
+            return (true, $"Deleted {list.Count} item(s) (Demo).");
+        }
+
+        try
+        {
+            var payload = JsonSerializer.Serialize(list);
+            using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+            var resp = await SendAuthorizedAsync(HttpMethod.Delete, "/v1/batch", content);
+            var body = await resp.Content.ReadAsStringAsync();
+            if (resp.IsSuccessStatusCode) return (true, $"Deleted {list.Count} item(s).");
+            return (false, ExtractMessage(body) ?? $"HTTP {(int)resp.StatusCode}");
+        }
+        catch (Exception ex)
+        {
+            return (false, ex.Message);
+        }
+    }
+
+    public async Task<(bool Ok, string Message)> OperateFilesAsync(string operation, IEnumerable<string> sourcePaths, string destinationDir, string style = "overwrite")
+    {
+        var sources = sourcePaths.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct().ToList();
+        if (sources.Count == 0) return (false, "No items selected.");
+
+        if (_session.IsDemoMode)
+        {
+            DemoDataProvider.OperateDemoFiles(operation, sources, destinationDir);
+            return (true, $"{(operation == "move" ? "Moved" : "Copied")} {sources.Count} item(s) to {destinationDir} (Demo).");
+        }
+
+        try
+        {
+            var payload = JsonSerializer.Serialize(new
+            {
+                type = operation,
+                to = destinationDir,
+                style,
+                item = sources.Select(s => new { from = s }).ToArray()
+            });
+            using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+            var resp = await SendAuthorizedAsync(HttpMethod.Post, "/v1/batch/task", content);
+            var body = await resp.Content.ReadAsStringAsync();
+            if (resp.IsSuccessStatusCode)
+                return (true, $"{(operation == "move" ? "Moved" : "Copied")} {sources.Count} item(s) to {destinationDir}.");
+            return (false, ExtractMessage(body) ?? $"HTTP {(int)resp.StatusCode}");
+        }
+        catch (Exception ex)
+        {
+            return (false, ex.Message);
+        }
+    }
+
+    public async Task<(bool Ok, string Message)> UploadFileAsync(string targetDir, string fileName, Stream fileStream, long size)
+    {
+        if (_session.IsDemoMode)
+        {
+            var target = $"{targetDir.TrimEnd('/')}/{fileName}";
+            DemoDataProvider.CreateDemoFile(target, $"Uploaded file: {fileName} ({size} bytes)", (ulong)Math.Max(0, size));
+            return (true, $"Uploaded {fileName} (Demo).");
+        }
+
+        try
+        {
+            var client = _httpClientFactory.CreateClient("CasaOsFiles");
+            using var form = new MultipartFormDataContent();
+            var streamContent = new StreamContent(fileStream);
+            streamContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+            form.Add(streamContent, "file", fileName);
+            form.Add(new StringContent(targetDir), "path");
+            form.Add(new StringContent(fileName), "filename");
+            form.Add(new StringContent(fileName), "relativePath");
+            form.Add(new StringContent("1"), "totalChunks");
+            form.Add(new StringContent("1"), "chunkNumber");
+
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"{_session.ServerUrl.TrimEnd('/')}/v1/file/upload")
+            {
+                Content = form
+            };
+            if (!string.IsNullOrWhiteSpace(_session.AccessToken))
+                req.Headers.TryAddWithoutValidation("Authorization", _session.AccessToken);
+
+            var resp = await client.SendAsync(req);
+            var body = await resp.Content.ReadAsStringAsync();
+            if (resp.IsSuccessStatusCode) return (true, $"Uploaded {fileName}.");
+            _logger.LogWarning("UploadFileAsync failed for {File} (HTTP {Status}): {Body}", fileName, (int)resp.StatusCode, body);
+            return (false, ExtractMessage(body) ?? $"Upload failed (HTTP {(int)resp.StatusCode})");
+        }
+        catch (Exception ex)
+        {
+            return (false, $"Upload error: {ex.Message}");
         }
     }
 
