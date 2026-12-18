@@ -11,11 +11,16 @@ builder.Services.AddHttpClient("CasaOs", client =>
 {
     client.Timeout = TimeSpan.FromSeconds(25);
 });
+builder.Services.AddHttpClient("CasaOsFiles", client =>
+{
+    client.Timeout = TimeSpan.FromMinutes(15);
+});
 
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddSingleton<AppVersionService>();
 builder.Services.AddSingleton<RemoteAccessService>();
 builder.Services.AddSingleton<HexCasaUserStore>();
+builder.Services.AddSingleton<FileDownloadTokenStore>();
 builder.Services.AddScoped<CasaOsSessionState>();
 builder.Services.AddScoped<CasaOsApiClient>();
 builder.Services.AddScoped<SshDriveControlService>();
@@ -41,6 +46,69 @@ app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages:
 app.UseAntiforgery();
 
 app.MapGet("/health", (AppVersionService ver) => Results.Ok(new { status = "ok", app = "HexCasa", version = ver.CurrentVersion }));
+
+app.MapGet("/api/files/download/{token}", async (
+    string token,
+    bool? inline,
+    FileDownloadTokenStore store,
+    IHttpClientFactory httpFactory,
+    HttpContext ctx) =>
+{
+    if (!store.TryGet(token, out var grant) || grant is null)
+        return Results.NotFound("Download link expired or invalid.");
+
+    var fileName = Path.GetFileName(grant.FilePath.TrimEnd('/'));
+    if (string.IsNullOrWhiteSpace(fileName)) fileName = "download";
+
+    if (grant.IsDemoMode)
+    {
+        var demoBytes = DemoDataProvider.GetDemoFileBytes(grant.FilePath);
+        var contentType = GetMimeType(fileName);
+        if (inline == true)
+            return Results.Bytes(demoBytes, contentType);
+        return Results.File(demoBytes, contentType, fileName);
+    }
+
+    var client = httpFactory.CreateClient("CasaOsFiles");
+    using var req = new HttpRequestMessage(HttpMethod.Get,
+        $"{grant.ServerUrl}/v1/file?path={Uri.EscapeDataString(grant.FilePath)}");
+    if (!string.IsNullOrWhiteSpace(grant.AccessToken))
+        req.Headers.TryAddWithoutValidation("Authorization", grant.AccessToken);
+
+    var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ctx.RequestAborted);
+    if (!resp.IsSuccessStatusCode)
+    {
+        resp.Dispose();
+        return Results.StatusCode((int)resp.StatusCode);
+    }
+
+    var mime = resp.Content.Headers.ContentType?.ToString();
+    if (string.IsNullOrWhiteSpace(mime) || mime == "application/octet-stream")
+        mime = GetMimeType(fileName);
+
+    ctx.Response.RegisterForDispose(resp);
+    var stream = await resp.Content.ReadAsStreamAsync(ctx.RequestAborted);
+    if (inline == true)
+        return Results.Stream(stream, mime);
+    return Results.Stream(stream, mime, fileName);
+});
+
+static string GetMimeType(string fileName) => Path.GetExtension(fileName).ToLowerInvariant() switch
+{
+    ".png" => "image/png",
+    ".jpg" or ".jpeg" => "image/jpeg",
+    ".gif" => "image/gif",
+    ".webp" => "image/webp",
+    ".svg" => "image/svg+xml",
+    ".pdf" => "application/pdf",
+    ".mp4" => "video/mp4",
+    ".webm" => "video/webm",
+    ".mp3" => "audio/mpeg",
+    ".wav" => "audio/wav",
+    ".json" => "application/json",
+    ".txt" or ".md" or ".log" or ".yml" or ".yaml" or ".conf" or ".sh" or ".env" or ".ini" or ".xml" or ".csv" => "text/plain; charset=utf-8",
+    _ => "application/octet-stream"
+};
 
 app.MapStaticAssets();
 app.MapRazorComponents<App>()

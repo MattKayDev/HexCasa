@@ -1,130 +1,280 @@
+@page "/files"
 @page "/folders"
 @inject CasaOsSessionState Session
 @inject CasaOsApiClient Api
+@inject FileDownloadTokenStore DownloadTokens
 
 @if (!Session.Permissions.IsAdmin && !Session.Permissions.CanAccessShares)
 {
     <div class="hex-card" style="text-align:center; padding:44px 20px;">
         <h2 style="margin:0 0 8px;">Access Restricted</h2>
-        <p style="color:var(--text-secondary); font-size:13.5px; margin:0;">Your HexCasa account does not have permission to access Folders &amp; Shares.</p>
+        <p style="color:var(--text-secondary); font-size:13.5px; margin:0;">Your HexCasa account does not have permission to access the File Manager.</p>
     </div>
     return;
 }
 
-<div style="display:flex; flex-direction:column; gap:22px;">
+<div style="display:flex; flex-direction:column; gap:20px;">
+    @* Header *@
     <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px;">
         <div>
-            <h1 style="margin:0; font-size:20px; font-weight:700;">Folders &amp; Network Shares</h1>
-            <p style="margin:4px 0 0; font-size:13px; color:var(--text-secondary);">Manage CasaOS Samba (SMB) shares and browse directories on your server</p>
+            <h1 style="margin:0; font-size:20px; font-weight:700;">File Manager</h1>
+            <p style="margin:4px 0 0; font-size:13px; color:var(--text-secondary);">Browse, upload, edit, organize server files, and manage CasaOS Samba (SMB) shares</p>
         </div>
-        <div style="display:flex; gap:10px;">
-            <button class="btn" @onclick="() => _showNewFolder = true">+ New Folder</button>
-            <button class="btn btn-primary" @onclick="() => _showNewShare = true">+ Share Folder (SMB)</button>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <label class="btn btn-primary" style="cursor:pointer; position:relative; overflow:hidden;">
+                @(_uploading ? "Uploading..." : "⬆ Upload Files")
+                <InputFile OnChange="OnFilesSelectedAsync" multiple disabled="@_uploading" style="position:absolute; inset:0; opacity:0; cursor:pointer;" />
+            </label>
+            <button class="btn" @onclick="OpenNewFileModal">+ New File</button>
+            <button class="btn" @onclick="OpenNewFolderModal">+ New Folder</button>
+            <button class="btn" @onclick="() => OpenShareModal(_currentPath)">+ Share (SMB)</button>
         </div>
     </div>
 
     @if (!string.IsNullOrWhiteSpace(_statusMsg))
     {
-        <div style="padding:11px 16px; border-radius:10px; background:var(--accent-dim); color:var(--accent); font-size:13px; display:flex; justify-content:space-between; align-items:center;">
+        <div style="padding:11px 16px; border-radius:10px; background:@(_statusIsError ? "var(--red-dim)" : "var(--accent-dim)"); color:@(_statusIsError ? "#f87171" : "var(--accent-bright)"); font-size:13px; display:flex; justify-content:space-between; align-items:center; gap:10px;">
             <span>@_statusMsg</span>
             <button class="btn btn-sm btn-ghost" @onclick="() => _statusMsg = null">Dismiss</button>
         </div>
     }
 
-    @* Samba Shares *@
+    @if (_uploading && !string.IsNullOrWhiteSpace(_uploadProgress))
+    {
+        <div style="padding:12px 16px; border-radius:10px; background:var(--bg-surface-2); border:1px solid var(--border-strong); font-size:13px; display:flex; align-items:center; gap:10px;">
+            <span class="status-dot"></span>
+            <span>@_uploadProgress</span>
+        </div>
+    }
+
+    @* Samba Network Shares (Collapsible, all original features preserved) *@
     <div class="hex-card">
-        <div class="hex-card-header">
+        <div class="hex-card-header" style="margin-bottom:@(_sharesExpanded ? "14px" : "0");">
             <div>
-                <h2 class="hex-card-title">Network Shares (SMB)</h2>
+                <h2 class="hex-card-title">Network Shares (SMB) <span class="badge badge-muted" style="margin-left:6px;">@_shares.Count</span></h2>
                 <p class="hex-card-subtitle">Access from macOS Finder, Windows Explorer, or Linux</p>
             </div>
-            <button class="btn btn-sm" @onclick="LoadSharesAsync">Refresh</button>
+            <div style="display:flex; gap:8px;">
+                <button class="btn btn-sm" @onclick="LoadSharesAsync">Refresh</button>
+                <button class="btn btn-sm btn-ghost" @onclick="() => _sharesExpanded = !_sharesExpanded">@(_sharesExpanded ? "Hide" : "Show")</button>
+            </div>
         </div>
 
-        @if (_shares.Count == 0)
+        @if (_sharesExpanded)
         {
-            <div style="padding:20px 0; color:var(--text-secondary); font-size:13px;">No Samba shares configured yet.</div>
-        }
-        else
-        {
-            <div class="hex-grid-3">
-                @foreach (var share in _shares)
-                {
-                    var host = GetServerHost();
-                    <div style="padding:16px; border-radius:12px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); display:flex; flex-direction:column; gap:10px;">
-                        <div style="display:flex; justify-content:space-between; align-items:center;">
-                            <strong style="font-size:14.5px;">@share.Name</strong>
-                            <span class="badge @(share.Anonymous ? "badge-amber" : "badge-teal")">@(share.Anonymous ? "Guest" : "Private")</span>
+            @if (_shares.Count == 0)
+            {
+                <div style="padding:14px 0 4px; color:var(--text-secondary); font-size:13px;">No Samba shares configured yet.</div>
+            }
+            else
+            {
+                <div class="hex-grid-3">
+                    @foreach (var share in _shares)
+                    {
+                        var host = GetServerHost();
+                        <div style="padding:15px; border-radius:12px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); display:flex; flex-direction:column; gap:9px;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                                <strong style="font-size:14.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">@share.Name</strong>
+                                <span class="badge @(share.Anonymous ? "badge-amber" : "badge-teal")">@(share.Anonymous ? "Guest" : "Private")</span>
+                            </div>
+                            <div class="mono" style="font-size:12px; color:var(--text-secondary); word-break:break-all;">
+                                smb://@host/@share.Name
+                            </div>
+                            <div class="mono" style="font-size:11.5px; color:var(--text-muted); word-break:break-all;">@share.Path</div>
+                            <div style="display:flex; justify-content:space-between; padding-top:8px; border-top:1px solid var(--border-subtle);">
+                                <button class="btn btn-sm" @onclick="() => NavigateFolderAsync(share.Path)">Browse</button>
+                                <button class="btn btn-sm btn-danger" @onclick="() => DeleteShareAsync(share.Id)">Unshare</button>
+                            </div>
                         </div>
-                        <div class="mono" style="font-size:12px; color:var(--text-secondary); word-break:break-all;">
-                            smb://@host/@share.Name
-                        </div>
-                        <div class="mono" style="font-size:11.5px; color:var(--text-muted);">@share.Path</div>
-                        <div style="display:flex; justify-content:space-between; padding-top:8px; border-top:1px solid var(--border-subtle);">
-                            <button class="btn btn-sm" @onclick="() => NavigateFolderAsync(share.Path)">Browse</button>
-                            <button class="btn btn-sm btn-danger" @onclick="() => DeleteShareAsync(share.Id)">Unshare</button>
-                        </div>
-                    </div>
-                }
-            </div>
+                    }
+                </div>
+            }
         }
     </div>
 
-    @* File & Folder Browser *@
+    @* Main File Manager Browser *@
     <div class="hex-card">
-        <div class="hex-card-header" style="flex-wrap:wrap;">
-            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                <h2 class="hex-card-title">Directory Browser</h2>
-                <span class="badge badge-muted mono">@_currentPath</span>
+        @* Breadcrumbs & Quick Places *@
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+            <div style="display:flex; align-items:center; gap:4px; flex-wrap:wrap; font-size:13px;">
+                <button class="btn btn-sm btn-ghost mono" style="padding:4px 8px;" @onclick='() => NavigateFolderAsync("/")'>/</button>
+                @foreach (var crumb in GetBreadcrumbs())
+                {
+                    <span style="color:var(--text-muted);">/</span>
+                    <button class="btn btn-sm btn-ghost mono" style="padding:4px 8px; @(crumb.Path == _currentPath ? "color:var(--accent-bright); font-weight:600;" : "")"
+                            @onclick="() => NavigateFolderAsync(crumb.Path)">
+                        @crumb.Label
+                    </button>
+                }
             </div>
-            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
                 <button class="btn btn-sm" @onclick="NavigateUpAsync" disabled="@(_currentPath == "/")">↑ Up</button>
                 <button class="btn btn-sm" @onclick='() => NavigateFolderAsync("/DATA")'>/DATA</button>
+                <button class="btn btn-sm" @onclick='() => NavigateFolderAsync("/DATA/AppData")'>AppData</button>
                 <button class="btn btn-sm" @onclick='() => NavigateFolderAsync("/mnt")'>/mnt</button>
                 <button class="btn btn-sm" @onclick="() => NavigateFolderAsync(_currentPath)">Refresh</button>
             </div>
         </div>
 
+        @* Search, Sort, View Mode Toolbar *@
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding-bottom:14px; border-bottom:1px solid var(--border-subtle); margin-bottom:14px;">
+            <div style="display:flex; align-items:center; gap:8px; flex:1; min-width:200px; max-width:360px;">
+                <input class="hex-input" style="padding:7px 12px; font-size:13px;" @bind="_searchQuery" @bind:event="oninput" placeholder="Filter files & folders..." />
+            </div>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <select class="hex-input" style="width:auto; padding:6px 10px; font-size:12.5px;" @bind="_sortBy">
+                    <option value="name">Sort: Name</option>
+                    <option value="size">Sort: Size</option>
+                    <option value="modified">Sort: Modified</option>
+                </select>
+                <button class="btn btn-sm" title="Toggle Sort Order" @onclick="() => _sortDesc = !_sortDesc">
+                    @(_sortDesc ? "↓ Desc" : "↑ Asc")
+                </button>
+                <div class="tabs" style="padding:2px;">
+                    <button class="tab-btn @(_viewMode == "list" ? "active" : "")" style="padding:5px 10px; font-size:12px;" @onclick='() => _viewMode = "list"'>List</button>
+                    <button class="tab-btn @(_viewMode == "grid" ? "active" : "")" style="padding:5px 10px; font-size:12px;" @onclick='() => _viewMode = "grid"'>Grid</button>
+                </div>
+            </div>
+        </div>
+
+        @* Clipboard Bar (Copy / Cut across directories) *@
+        @if (_clipboardPaths.Count > 0)
+        {
+            <div style="padding:10px 14px; border-radius:10px; background:var(--accent-dim); border:1px solid var(--border-strong); margin-bottom:14px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; font-size:13px;">
+                <span>
+                    <strong>@_clipboardPaths.Count item(s)</strong> ready to <strong>@(_clipboardOp == "move" ? "move" : "copy")</strong> into <span class="mono">@_currentPath</span>
+                </span>
+                <div style="display:flex; gap:8px;">
+                    <button class="btn btn-sm btn-primary" disabled="@_busyOp" @onclick="PasteClipboardAsync">
+                        @(_busyOp ? "Working..." : "Paste Here")
+                    </button>
+                    <button class="btn btn-sm btn-ghost" @onclick="ClearClipboard">Cancel</button>
+                </div>
+            </div>
+        }
+
+        @* Bulk Selection Toolbar *@
+        @if (_selectedPaths.Count > 0)
+        {
+            <div style="padding:10px 14px; border-radius:10px; background:var(--bg-surface-2); border:1px solid var(--border-strong); margin-bottom:14px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; font-size:13px;">
+                <span><strong>@_selectedPaths.Count</strong> selected</span>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button class="btn btn-sm" @onclick='() => SetClipboard("copy", _selectedPaths)'>Copy</button>
+                    <button class="btn btn-sm" @onclick='() => SetClipboard("move", _selectedPaths)'>Cut (Move)</button>
+                    <button class="btn btn-sm btn-danger" @onclick="() => RequestDelete(_selectedPaths)">Delete</button>
+                    <button class="btn btn-sm btn-ghost" @onclick="() => _selectedPaths.Clear()">Clear</button>
+                </div>
+            </div>
+        }
+
         @if (_loadingFolder)
         {
-            <div style="padding:28px; text-align:center; color:var(--text-secondary);">Loading directory contents...</div>
+            <div style="padding:36px; text-align:center; color:var(--text-secondary);">Loading directory contents...</div>
         }
-        else if (_entries.Count == 0)
+        else if (VisibleEntries.Count == 0)
         {
-            <div style="padding:28px; text-align:center; color:var(--text-muted); font-size:13px;">This folder is empty.</div>
+            <div style="padding:36px; text-align:center; color:var(--text-muted); font-size:13px;">
+                @(string.IsNullOrWhiteSpace(_searchQuery) ? "This folder is empty. Upload files or create a new folder above." : $"No items match \"{_searchQuery}\".")
+            </div>
         }
-        else
+        else if (_viewMode == "list")
         {
             <div style="overflow-x:auto;">
                 <table class="hex-table">
                     <thead>
                         <tr>
+                            <th style="width:36px;">
+                                <input type="checkbox" checked="@AllVisibleSelected" @onchange="ToggleSelectAll" />
+                            </th>
                             <th>Name</th>
-                            <th>Type</th>
+                            <th class="hide-mobile">Type</th>
                             <th>Size</th>
-                            <th>Modified</th>
+                            <th class="hide-mobile">Modified</th>
+                            <th style="text-align:right;">Actions</th>
                         </tr>
                     </thead>
                     <tbody>
-                        @foreach (var entry in _entries)
+                        @foreach (var entry in VisibleEntries)
                         {
-                            <tr style="@(entry.IsDir ? "cursor:pointer;" : "")" @onclick="() => OnEntryClickAsync(entry)">
-                                <td style="font-weight:500;">
-                                    <span style="margin-right:8px;">@(entry.IsDir ? "📁" : "📄")</span>
+                            var isSel = _selectedPaths.Contains(entry.Path);
+                            <tr style="@(isSel ? "background:var(--accent-dim);" : "")">
+                                <td>
+                                    <input type="checkbox" checked="@isSel" @onchange="() => ToggleSelect(entry.Path)" />
+                                </td>
+                                <td style="font-weight:500; cursor:pointer; max-width:280px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"
+                                    @onclick="() => OnEntryClickAsync(entry)" title="@entry.Name">
+                                    <span style="margin-right:8px;">@GetEntryIcon(entry)</span>
                                     @entry.Name
                                 </td>
-                                <td><span class="badge @(entry.IsDir ? "badge-blue" : "badge-muted")">@(entry.IsDir ? "Folder" : "File")</span></td>
-                                <td class="mono">@(entry.IsDir ? "—" : FormatHelpers.FormatBytes(entry.Size))</td>
-                                <td class="mono" style="font-size:12px; color:var(--text-secondary);">@entry.Modified.ToString("yyyy-MM-dd HH:mm")</td>
+                                <td class="hide-mobile">
+                                    <span class="badge @(entry.IsDir ? "badge-purple" : "badge-muted")">@GetEntryTypeLabel(entry)</span>
+                                </td>
+                                <td class="mono" style="font-size:12.5px;">@(entry.IsDir ? "—" : FormatHelpers.FormatBytes(entry.Size))</td>
+                                <td class="mono hide-mobile" style="font-size:12px; color:var(--text-secondary);">@entry.Modified.ToString("yyyy-MM-dd HH:mm")</td>
+                                <td style="text-align:right; white-space:nowrap;">
+                                    <div style="display:inline-flex; gap:5px; justify-content:flex-end;">
+                                        @if (entry.IsDir)
+                                        {
+                                            <button class="btn btn-sm" title="Share via SMB" @onclick="() => OpenShareModal(entry.Path)">Share</button>
+                                        }
+                                        else
+                                        {
+                                            @if (IsPreviewable(entry.Name))
+                                            {
+                                                <button class="btn btn-sm" title="Preview / Edit" @onclick="() => OpenPreviewAsync(entry)">@(IsImageFile(entry.Name) ? "View" : "Edit")</button>
+                                            }
+                                            <a class="btn btn-sm" href="@GetDownloadUrl(entry.Path, inline: false)" download="@entry.Name" title="Download">↓</a>
+                                        }
+                                        <button class="btn btn-sm" title="Rename" @onclick="() => OpenRenameModal(entry)">Rename</button>
+                                        <button class="btn btn-sm" title="Copy" @onclick='() => SetClipboard("copy", new[] { entry.Path })'>Copy</button>
+                                        <button class="btn btn-sm" title="Cut (Move)" @onclick='() => SetClipboard("move", new[] { entry.Path })'>Cut</button>
+                                        <button class="btn btn-sm btn-danger" title="Delete" @onclick="() => RequestDelete(new[] { entry.Path })">✕</button>
+                                    </div>
+                                </td>
                             </tr>
                         }
                     </tbody>
                 </table>
             </div>
         }
+        else
+        {
+            <div class="hex-grid-4">
+                @foreach (var entry in VisibleEntries)
+                {
+                    var isSel = _selectedPaths.Contains(entry.Path);
+                    <div style="padding:14px; border-radius:12px; background:@(isSel ? "var(--accent-dim)" : "var(--bg-surface-2)"); border:1px solid @(isSel ? "var(--accent)" : "var(--border-subtle)"); display:flex; flex-direction:column; gap:10px;">
+                        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+                            <div style="font-size:28px; line-height:1; cursor:pointer;" @onclick="() => OnEntryClickAsync(entry)">@GetEntryIcon(entry)</div>
+                            <input type="checkbox" checked="@isSel" @onchange="() => ToggleSelect(entry.Path)" />
+                        </div>
+                        <div style="cursor:pointer; min-width:0;" @onclick="() => OnEntryClickAsync(entry)">
+                            <div style="font-weight:600; font-size:13.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="@entry.Name">@entry.Name</div>
+                            <div class="mono" style="font-size:11.5px; color:var(--text-muted); margin-top:2px;">
+                                @(entry.IsDir ? "Folder" : FormatHelpers.FormatBytes(entry.Size))
+                            </div>
+                        </div>
+                        <div style="display:flex; gap:5px; flex-wrap:wrap; padding-top:8px; border-top:1px solid var(--border-subtle);">
+                            @if (!entry.IsDir)
+                            {
+                                <a class="btn btn-sm" href="@GetDownloadUrl(entry.Path, inline: false)" download="@entry.Name">↓</a>
+                            }
+                            <button class="btn btn-sm" @onclick="() => OpenRenameModal(entry)">Rename</button>
+                            <button class="btn btn-sm btn-danger" @onclick="() => RequestDelete(new[] { entry.Path })">✕</button>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+
+        <div style="margin-top:14px; padding-top:10px; border-top:1px solid var(--border-subtle); display:flex; justify-content:space-between; font-size:12px; color:var(--text-muted);" class="mono">
+            <span>@VisibleEntries.Count(e => e.IsDir) folder(s), @VisibleEntries.Count(e => !e.IsDir) file(s)</span>
+            <span>@_currentPath</span>
+        </div>
     </div>
 </div>
 
+@* New Folder Modal *@
 @if (_showNewFolder)
 {
     <div class="hex-overlay" @onclick="() => _showNewFolder = false">
@@ -132,7 +282,7 @@
             <div style="padding:22px 24px;">
                 <h3 style="margin:0 0 12px; font-size:16px;">Create New Folder</h3>
                 <label class="hex-label">Folder Name (inside @_currentPath)</label>
-                <input class="hex-input" @bind="_newFolderName" placeholder="e.g. Media" />
+                <input class="hex-input" @bind="_newFolderName" @bind:event="oninput" placeholder="e.g. Media" />
                 <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:18px;">
                     <button class="btn" @onclick="() => _showNewFolder = false">Cancel</button>
                     <button class="btn btn-primary" @onclick="CreateFolderAsync">Create</button>
@@ -142,6 +292,136 @@
     </div>
 }
 
+@* New File Modal *@
+@if (_showNewFile)
+{
+    <div class="hex-overlay" @onclick="() => _showNewFile = false">
+        <div class="hex-modal" style="max-width:440px;" @onclick:stopPropagation="true">
+            <div style="padding:22px 24px;">
+                <h3 style="margin:0 0 12px; font-size:16px;">Create New File</h3>
+                <label class="hex-label">File Name (inside @_currentPath)</label>
+                <input class="hex-input mono" @bind="_newFileName" @bind:event="oninput" placeholder="e.g. notes.txt or config.yml" />
+                <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:18px;">
+                    <button class="btn" @onclick="() => _showNewFile = false">Cancel</button>
+                    <button class="btn btn-primary" @onclick="CreateFileAsync">Create</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@* Rename Modal *@
+@if (_renameTarget is not null)
+{
+    <div class="hex-overlay" @onclick="() => _renameTarget = null">
+        <div class="hex-modal" style="max-width:440px;" @onclick:stopPropagation="true">
+            <div style="padding:22px 24px;">
+                <h3 style="margin:0 0 12px; font-size:16px;">Rename @(_renameTarget.IsDir ? "Folder" : "File")</h3>
+                <label class="hex-label">New Name</label>
+                <input class="hex-input mono" @bind="_renameValue" @bind:event="oninput" />
+                <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:18px;">
+                    <button class="btn" @onclick="() => _renameTarget = null">Cancel</button>
+                    <button class="btn btn-primary" @onclick="ConfirmRenameAsync">Rename</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@* Delete Confirmation Modal *@
+@if (_deleteTargets.Count > 0)
+{
+    <div class="hex-overlay" @onclick="() => _deleteTargets.Clear()">
+        <div class="hex-modal" style="max-width:460px;" @onclick:stopPropagation="true">
+            <div style="padding:22px 24px;">
+                <h3 style="margin:0 0 10px; font-size:16px; color:#f87171;">Confirm Permanent Delete</h3>
+                <p style="font-size:13px; color:var(--text-secondary); margin:0 0 12px;">
+                    Delete <strong>@_deleteTargets.Count</strong> item(s) permanently from CasaOS? This cannot be undone.
+                </p>
+                <div class="mono" style="font-size:12px; padding:10px 12px; border-radius:8px; background:var(--bg-surface-2); max-height:140px; overflow-y:auto;">
+                    @foreach (var p in _deleteTargets.Take(10))
+                    {
+                        <div>@p</div>
+                    }
+                    @if (_deleteTargets.Count > 10)
+                    {
+                        <div style="color:var(--text-muted);">...and @(_deleteTargets.Count - 10) more</div>
+                    }
+                </div>
+                <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:18px;">
+                    <button class="btn" @onclick="() => _deleteTargets.Clear()">Cancel</button>
+                    <button class="btn btn-danger" disabled="@_busyOp" @onclick="ConfirmDeleteAsync">
+                        @(_busyOp ? "Deleting..." : "Delete Permanently")
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@* File Preview / Text Editor Modal *@
+@if (_previewEntry is not null)
+{
+    <div class="hex-overlay" @onclick="ClosePreviewModal">
+        <div class="hex-modal" style="max-width:820px; width:94%;" @onclick:stopPropagation="true">
+            <div style="padding:16px 22px; border-bottom:1px solid var(--border-subtle); display:flex; align-items:center; justify-content:space-between; gap:10px;">
+                <div style="min-width:0;">
+                    <strong style="font-size:15px;">@_previewEntry.Name</strong>
+                    <div class="mono" style="font-size:11.5px; color:var(--text-muted); overflow:hidden; text-overflow:ellipsis;">@_previewEntry.Path • @FormatHelpers.FormatBytes(_previewEntry.Size)</div>
+                </div>
+                <div style="display:flex; gap:8px;">
+                    <a class="btn btn-sm" href="@GetDownloadUrl(_previewEntry.Path, inline: false)" download="@_previewEntry.Name">Download</a>
+                    <button class="btn btn-sm btn-ghost" @onclick="ClosePreviewModal">Close</button>
+                </div>
+            </div>
+
+            <div style="padding:18px 22px; overflow-y:auto; flex:1;">
+                @if (_loadingPreview)
+                {
+                    <div style="text-align:center; padding:40px; color:var(--text-secondary);">Loading file...</div>
+                }
+                else if (IsImageFile(_previewEntry.Name))
+                {
+                    <div style="text-align:center;">
+                        <img src="@GetDownloadUrl(_previewEntry.Path, inline: true)" alt="@_previewEntry.Name"
+                             style="max-width:100%; max-height:60vh; border-radius:10px; border:1px solid var(--border-subtle);" />
+                    </div>
+                }
+                else if (IsTextFile(_previewEntry.Name))
+                {
+                    <textarea class="hex-yaml-editor" style="min-height:380px;" @bind="_previewText" @bind:event="oninput" spellcheck="false"></textarea>
+                }
+                else
+                {
+                    <div style="text-align:center; padding:36px 12px; color:var(--text-secondary);">
+                        <div style="font-size:36px; margin-bottom:10px;">@GetEntryIcon(_previewEntry)</div>
+                        <div style="margin-bottom:14px;">Binary file preview is not available for this format.</div>
+                        <a class="btn btn-primary" href="@GetDownloadUrl(_previewEntry.Path, inline: false)" download="@_previewEntry.Name">Download @_previewEntry.Name</a>
+                    </div>
+                }
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(_previewFeedback))
+            {
+                <div style="padding:10px 22px; border-top:1px solid var(--border-subtle); background:@(_previewFeedbackIsError ? "var(--red-dim)" : "var(--green-dim)"); color:@(_previewFeedbackIsError ? "#f87171" : "var(--green)"); font-size:12.5px;">
+                    @_previewFeedback
+                </div>
+            }
+
+            @if (!_loadingPreview && IsTextFile(_previewEntry.Name))
+            {
+                <div style="padding:14px 22px; border-top:1px solid var(--border-subtle); display:flex; justify-content:flex-end; gap:10px; background:var(--bg-surface-2);">
+                    <button class="btn" @onclick="ClosePreviewModal">Close</button>
+                    <button class="btn btn-primary" disabled="@_savingPreview" @onclick="SavePreviewTextAsync">
+                        @(_savingPreview ? "Saving..." : "Save File")
+                    </button>
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@* Create SMB Share Modal *@
 @if (_showNewShare)
 {
     <div class="hex-overlay" @onclick="() => _showNewShare = false">
@@ -151,7 +431,7 @@
                 <div style="display:flex; flex-direction:column; gap:14px;">
                     <div>
                         <label class="hex-label">Directory Path on CasaOS</label>
-                        <input class="hex-input mono" @bind="_newSharePath" placeholder="/DATA/Media" />
+                        <input class="hex-input mono" @bind="_newSharePath" @bind:event="oninput" placeholder="/DATA/Media" />
                     </div>
                     <label style="display:flex; align-items:center; gap:8px; font-size:13px; color:var(--text-secondary);">
                         <input type="checkbox" @bind="_newShareAnonymous" />
@@ -175,14 +455,76 @@
     private List<SambaShare> _shares = new();
     private List<FileSystemEntry> _entries = new();
     private bool _loadingFolder;
+    private bool _sharesExpanded = true;
     private string? _statusMsg;
+    private bool _statusIsError;
 
+    // Toolbar state
+    private string _searchQuery = "";
+    private string _sortBy = "name";
+    private bool _sortDesc;
+    private string _viewMode = "list";
+
+    // Multi-select & Clipboard
+    private readonly HashSet<string> _selectedPaths = new(StringComparer.OrdinalIgnoreCase);
+    private List<string> _clipboardPaths = new();
+    private string _clipboardOp = "copy";
+    private bool _busyOp;
+
+    // Upload
+    private bool _uploading;
+    private string? _uploadProgress;
+
+    // Modals
     private bool _showNewFolder;
     private string _newFolderName = "";
+
+    private bool _showNewFile;
+    private string _newFileName = "";
+
+    private FileSystemEntry? _renameTarget;
+    private string _renameValue = "";
+
+    private List<string> _deleteTargets = new();
+
+    private FileSystemEntry? _previewEntry;
+    private string _previewText = "";
+    private bool _loadingPreview;
+    private bool _savingPreview;
+    private string? _previewFeedback;
+    private bool _previewFeedbackIsError;
 
     private bool _showNewShare;
     private string _newSharePath = "/DATA/Shared";
     private bool _newShareAnonymous;
+
+    private List<FileSystemEntry> VisibleEntries
+    {
+        get
+        {
+            IEnumerable<FileSystemEntry> q = _entries;
+            if (!string.IsNullOrWhiteSpace(_searchQuery))
+            {
+                var term = _searchQuery.Trim();
+                q = q.Where(e => e.Name.Contains(term, StringComparison.OrdinalIgnoreCase));
+            }
+
+            IOrderedEnumerable<FileSystemEntry> ordered = q.OrderByDescending(e => e.IsDir);
+            ordered = (_sortBy, _sortDesc) switch
+            {
+                ("size", false) => ordered.ThenBy(e => e.Size),
+                ("size", true) => ordered.ThenByDescending(e => e.Size),
+                ("modified", false) => ordered.ThenBy(e => e.Modified),
+                ("modified", true) => ordered.ThenByDescending(e => e.Modified),
+                (_, true) => ordered.ThenByDescending(e => e.Name, StringComparer.OrdinalIgnoreCase),
+                _ => ordered.ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
+            };
+            return ordered.ToList();
+        }
+    }
+
+    private bool AllVisibleSelected =>
+        VisibleEntries.Count > 0 && VisibleEntries.All(e => _selectedPaths.Contains(e.Path));
 
     protected override async Task OnInitializedAsync()
     {
@@ -203,12 +545,14 @@
         if (!Session.Permissions.IsPathAllowed(target))
         {
             var fallback = Session.Permissions.AllowedSharePaths.FirstOrDefault() ?? "/DATA";
-            _statusMsg = $"Access restricted to allowed share paths ({string.Join(", ", Session.Permissions.AllowedSharePaths)}).";
+            SetStatus($"Access restricted to allowed share paths ({string.Join(", ", Session.Permissions.AllowedSharePaths)}).", true);
             target = fallback;
         }
         _currentPath = target;
+        _selectedPaths.Clear();
         _loadingFolder = true;
         StateHasChanged();
+
         var entries = await Api.GetFoldersAsync(_currentPath);
         _entries = entries.Where(e => Session.Permissions.IsPathAllowed(e.Path)).ToList();
         _loadingFolder = false;
@@ -222,10 +566,114 @@
         await NavigateFolderAsync(parent);
     }
 
+    private List<(string Label, string Path)> GetBreadcrumbs()
+    {
+        var list = new List<(string, string)>();
+        var parts = _currentPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var acc = "";
+        foreach (var p in parts)
+        {
+            acc += "/" + p;
+            list.Add((p, acc));
+        }
+        return list;
+    }
+
     private async Task OnEntryClickAsync(FileSystemEntry entry)
     {
         if (entry.IsDir)
             await NavigateFolderAsync(entry.Path);
+        else
+            await OpenPreviewAsync(entry);
+    }
+
+    private void ToggleSelect(string path)
+    {
+        if (!_selectedPaths.Add(path))
+            _selectedPaths.Remove(path);
+    }
+
+    private void ToggleSelectAll(ChangeEventArgs e)
+    {
+        var check = e.Value is bool b && b;
+        if (check)
+        {
+            foreach (var entry in VisibleEntries)
+                _selectedPaths.Add(entry.Path);
+        }
+        else
+        {
+            _selectedPaths.Clear();
+        }
+    }
+
+    private void SetClipboard(string op, IEnumerable<string> paths)
+    {
+        _clipboardOp = op;
+        _clipboardPaths = paths.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        _selectedPaths.Clear();
+    }
+
+    private void ClearClipboard()
+    {
+        _clipboardPaths.Clear();
+    }
+
+    private async Task PasteClipboardAsync()
+    {
+        if (_clipboardPaths.Count == 0) return;
+        _busyOp = true;
+        var (ok, msg) = await Api.OperateFilesAsync(_clipboardOp, _clipboardPaths, _currentPath);
+        SetStatus(msg, !ok);
+        if (ok) _clipboardPaths.Clear();
+        _busyOp = false;
+        if (ok) await NavigateFolderAsync(_currentPath);
+    }
+
+    private async Task OnFilesSelectedAsync(InputFileChangeEventArgs e)
+    {
+        var files = e.GetMultipleFiles(25);
+        if (files.Count == 0) return;
+
+        _uploading = true;
+        var okCount = 0;
+        var errors = new List<string>();
+        const long maxFileSize = 512L * 1024 * 1024; // 512 MB per file
+
+        for (var i = 0; i < files.Count; i++)
+        {
+            var f = files[i];
+            _uploadProgress = $"Uploading {i + 1}/{files.Count}: {f.Name} ({FormatHelpers.FormatBytes((ulong)Math.Max(0, f.Size))})...";
+            StateHasChanged();
+
+            try
+            {
+                await using var stream = f.OpenReadStream(maxFileSize);
+                var (ok, msg) = await Api.UploadFileAsync(_currentPath, f.Name, stream, f.Size);
+                if (ok) okCount++;
+                else errors.Add($"{f.Name}: {msg}");
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"{f.Name}: {ex.Message}");
+            }
+        }
+
+        _uploading = false;
+        _uploadProgress = null;
+
+        if (errors.Count == 0)
+            SetStatus($"Uploaded {okCount} file(s) to {_currentPath}.", false);
+        else
+            SetStatus($"Uploaded {okCount}/{files.Count}. Errors: {string.Join("; ", errors)}", true);
+
+        await NavigateFolderAsync(_currentPath);
+    }
+
+    private void OpenNewFolderModal()
+    {
+        _newFolderName = "";
+        _showNewFolder = true;
     }
 
     private async Task CreateFolderAsync()
@@ -233,28 +681,172 @@
         if (string.IsNullOrWhiteSpace(_newFolderName)) return;
         var target = $"{_currentPath.TrimEnd('/')}/{_newFolderName.Trim()}";
         var (ok, msg) = await Api.CreateFolderAsync(target);
-        _statusMsg = msg;
+        SetStatus(msg, !ok);
         _showNewFolder = false;
         _newFolderName = "";
         if (ok) await NavigateFolderAsync(_currentPath);
+    }
+
+    private void OpenNewFileModal()
+    {
+        _newFileName = "";
+        _showNewFile = true;
+    }
+
+    private async Task CreateFileAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_newFileName)) return;
+        var target = $"{_currentPath.TrimEnd('/')}/{_newFileName.Trim()}";
+        var (ok, msg) = await Api.CreateFileAsync(target);
+        SetStatus(msg, !ok);
+        _showNewFile = false;
+        _newFileName = "";
+        if (ok) await NavigateFolderAsync(_currentPath);
+    }
+
+    private void OpenRenameModal(FileSystemEntry entry)
+    {
+        _renameTarget = entry;
+        _renameValue = entry.Name;
+    }
+
+    private async Task ConfirmRenameAsync()
+    {
+        if (_renameTarget is null || string.IsNullOrWhiteSpace(_renameValue)) return;
+        var trimmed = _renameTarget.Path.TrimEnd('/');
+        var idx = trimmed.LastIndexOf('/');
+        var parent = idx <= 0 ? "" : trimmed[..idx];
+        var newPath = $"{parent}/{_renameValue.Trim()}";
+        var (ok, msg) = await Api.RenamePathAsync(_renameTarget.Path, newPath);
+        SetStatus(msg, !ok);
+        _renameTarget = null;
+        if (ok) await NavigateFolderAsync(_currentPath);
+    }
+
+    private void RequestDelete(IEnumerable<string> paths)
+    {
+        _deleteTargets = paths.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    private async Task ConfirmDeleteAsync()
+    {
+        if (_deleteTargets.Count == 0) return;
+        _busyOp = true;
+        var (ok, msg) = await Api.DeletePathsAsync(_deleteTargets);
+        SetStatus(msg, !ok);
+        _deleteTargets.Clear();
+        _selectedPaths.Clear();
+        _busyOp = false;
+        if (ok) await NavigateFolderAsync(_currentPath);
+    }
+
+    private async Task OpenPreviewAsync(FileSystemEntry entry)
+    {
+        _previewEntry = entry;
+        _previewText = "";
+        _previewFeedback = null;
+        _previewFeedbackIsError = false;
+
+        if (IsTextFile(entry.Name))
+        {
+            _loadingPreview = true;
+            StateHasChanged();
+            var (ok, content, err) = await Api.GetFileContentAsync(entry.Path);
+            if (ok) _previewText = content;
+            else
+            {
+                _previewFeedback = $"Could not load file: {err}";
+                _previewFeedbackIsError = true;
+            }
+            _loadingPreview = false;
+        }
+    }
+
+    private void ClosePreviewModal()
+    {
+        _previewEntry = null;
+        _previewFeedback = null;
+    }
+
+    private async Task SavePreviewTextAsync()
+    {
+        if (_previewEntry is null) return;
+        _savingPreview = true;
+        _previewFeedback = null;
+        var (ok, msg) = await Api.SaveFileContentAsync(_previewEntry.Path, _previewText);
+        _previewFeedback = msg;
+        _previewFeedbackIsError = !ok;
+        _savingPreview = false;
+        if (ok) await NavigateFolderAsync(_currentPath);
+    }
+
+    private void OpenShareModal(string path)
+    {
+        _newSharePath = path;
+        _newShareAnonymous = false;
+        _showNewShare = true;
     }
 
     private async Task CreateShareAsync()
     {
         if (string.IsNullOrWhiteSpace(_newSharePath)) return;
         var (ok, msg) = await Api.CreateSambaShareAsync(_newSharePath.Trim(), _newShareAnonymous);
-        _statusMsg = msg;
+        SetStatus(msg, !ok);
         _showNewShare = false;
         if (ok) await LoadSharesAsync();
     }
 
     private async Task DeleteShareAsync(string id)
     {
-        var (_, msg) = await Api.DeleteSambaShareAsync(id);
-        _statusMsg = msg;
+        var (ok, msg) = await Api.DeleteSambaShareAsync(id);
+        SetStatus(msg, !ok);
         await LoadSharesAsync();
+    }
+
+    private string GetDownloadUrl(string path, bool inline)
+    {
+        var token = DownloadTokens.Issue(Session, path);
+        return inline ? $"/api/files/download/{token}?inline=true" : $"/api/files/download/{token}";
+    }
+
+    private void SetStatus(string msg, bool isError)
+    {
+        _statusMsg = msg;
+        _statusIsError = isError;
     }
 
     private string GetServerHost() =>
         Uri.TryCreate(Session.ServerUrl, UriKind.Absolute, out var u) ? u.Host : "192.168.0.102";
+
+    private static bool IsImageFile(string name) => Path.GetExtension(name).ToLowerInvariant() is
+        ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".svg";
+
+    private static bool IsTextFile(string name) => Path.GetExtension(name).ToLowerInvariant() is
+        ".txt" or ".md" or ".yml" or ".yaml" or ".json" or ".conf" or ".cfg" or ".ini" or
+        ".env" or ".sh" or ".log" or ".xml" or ".csv" or ".html" or ".css" or ".js" or ".ts" or
+        ".py" or ".cs" or ".go" or ".toml" or ".dockerfile" or "";
+
+    private static bool IsPreviewable(string name) => IsImageFile(name) || IsTextFile(name);
+
+    private static string GetEntryIcon(FileSystemEntry e)
+    {
+        if (e.IsDir) return "📁";
+        return Path.GetExtension(e.Name).ToLowerInvariant() switch
+        {
+            ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".svg" => "🖼️",
+            ".mp4" or ".mkv" or ".avi" or ".mov" or ".webm" => "🎬",
+            ".mp3" or ".flac" or ".wav" or ".m4a" => "🎵",
+            ".zip" or ".tar" or ".gz" or ".7z" or ".rar" => "📦",
+            ".pdf" => "📕",
+            ".yml" or ".yaml" or ".json" or ".conf" or ".env" or ".sh" => "⚙️",
+            _ => "📄"
+        };
+    }
+
+    private static string GetEntryTypeLabel(FileSystemEntry e)
+    {
+        if (e.IsDir) return "Folder";
+        var ext = Path.GetExtension(e.Name).TrimStart('.').ToUpperInvariant();
+        return string.IsNullOrWhiteSpace(ext) ? "File" : ext;
+    }
 }
