@@ -79,10 +79,3 @@ dotnet run --urls http://0.0.0.0:5080
 ```
 
 Configure the default CasaOS URL in `appsettings.json` (`CasaOs:DefaultServerUrl`) or via the `CASAOS_URL` environment variable.
-
----
-
-## Single-Codebase Release Flow
-
-- **Push to `main`**: GitHub Actions builds and pushes the multi-arch image (`linux/amd64`, `linux/arm64`) to `ghcr.io/mattkaydev/hexcasa:latest`.
-- **Push a version tag (`v1.0.0`)**: Publishes `ghcr.io/mattkaydev/hexcasa:v1.0.0` and creates a GitHub Release with both version-pinned artifacts (`hexcasa-app-docker-compose.yml` and `hexcasa-os-install.sh` / `hexcasa-os-uninstall.sh`).
