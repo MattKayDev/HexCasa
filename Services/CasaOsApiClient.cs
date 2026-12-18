@@ -250,12 +250,7 @@ public class CasaOsApiClient
 
             if (data.TryGetProperty("sys_disk", out var disk) || data.TryGetProperty("disk", out disk))
             {
-                util.SysDisk.Total = GetULong(disk, "size", "total");
-                util.SysDisk.Used = GetULong(disk, "used");
-                util.SysDisk.Avail = GetULong(disk, "avail", "available", "free");
-                util.SysDisk.UsedPercent = util.SysDisk.Total > 0
-                    ? Math.Round((double)util.SysDisk.Used / util.SysDisk.Total * 100, 1)
-                    : 0;
+                util.SysDisk = ParseDiskUtilization(disk);
             }
             else
             {
@@ -305,12 +300,69 @@ public class CasaOsApiClient
         return util;
     }
 
+    private static DiskUtilization ParseDiskUtilization(JsonElement elem)
+    {
+        var d = new DiskUtilization();
+        JsonElement target = elem;
+        JsonDocument? innerDoc = null;
+        try
+        {
+            if (elem.ValueKind == JsonValueKind.String)
+            {
+                var raw = elem.GetString();
+                if (!string.IsNullOrWhiteSpace(raw) && raw.TrimStart().StartsWith('{'))
+                {
+                    innerDoc = JsonDocument.Parse(raw);
+                    target = innerDoc.RootElement;
+                }
+            }
+            if (target.ValueKind != JsonValueKind.Object) return d;
+
+            d.Total = GetULong(target, "size", "total");
+            d.Used = GetULong(target, "used");
+            d.Avail = GetULong(target, "avail", "available", "free");
+            if (d.Avail == 0 && d.Total >= d.Used) d.Avail = d.Total - d.Used;
+            d.UsedPercent = GetDouble(target, "usedPercent", "used_percent");
+            if (d.UsedPercent <= 0 && d.Total > 0)
+                d.UsedPercent = Math.Round((double)d.Used / d.Total * 100, 1);
+        }
+        catch { }
+        finally
+        {
+            innerDoc?.Dispose();
+        }
+        return d;
+    }
+
     public async Task<DiskUtilization> GetSystemDiskAsync()
     {
         var d = new DiskUtilization();
         if (_session.IsDemoMode)
             return DemoDataProvider.GetUtilization().SysDisk;
 
+        // Primary: CasaOS 0.4.x reports root (/) disk usage inside /v1/sys/utilization (sys_disk / disk)
+        // whereas /v1/sys/disk returns 404 on CasaOS 0.4.15.
+        try
+        {
+            var utilResp = await SendAuthorizedAsync(HttpMethod.Get, "/v1/sys/utilization");
+            if (utilResp.IsSuccessStatusCode)
+            {
+                var json = await utilResp.Content.ReadAsStringAsync();
+                using var doc = JsonDocument.Parse(json);
+                if (doc.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object &&
+                    (data.TryGetProperty("sys_disk", out var disk) || data.TryGetProperty("disk", out disk)))
+                {
+                    d = ParseDiskUtilization(disk);
+                    if (d.Total > 0) return d;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to read sys_disk from /v1/sys/utilization");
+        }
+
+        // Fallback: legacy /v1/sys/disk endpoint
         try
         {
             var resp = await SendAuthorizedAsync(HttpMethod.Get, "/v1/sys/disk");
@@ -321,13 +373,7 @@ public class CasaOsApiClient
             if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
                 return d;
 
-            d.Total = GetULong(data, "total", "size");
-            d.Used = GetULong(data, "used");
-            d.Avail = GetULong(data, "free", "avail", "available");
-            if (d.Avail == 0 && d.Total >= d.Used) d.Avail = d.Total - d.Used;
-            d.UsedPercent = GetDouble(data, "usedPercent", "used_percent");
-            if (d.UsedPercent <= 0 && d.Total > 0)
-                d.UsedPercent = Math.Round((double)d.Used / d.Total * 100, 1);
+            d = ParseDiskUtilization(data);
         }
         catch (Exception ex)
         {
@@ -567,7 +613,7 @@ public class CasaOsApiClient
         }
     }
 
-    public async Task<(bool Ok, string Message)> SaveComposeYamlAsync(string appName, string yaml, bool dryRun = false)
+    public async Task<(bool Ok, string Message)> SaveComposeYamlAsync(string appName, string yaml, bool dryRun = false, bool checkPortConflict = false)
     {
         if (_session.IsDemoMode)
         {
@@ -582,7 +628,7 @@ public class CasaOsApiClient
         try
         {
             using var content = new StringContent(yaml, Encoding.UTF8, "application/yaml");
-            var query = $"dry_run={(dryRun ? "true" : "false")}&check_port_conflict=true";
+            var query = $"dry_run={(dryRun ? "true" : "false")}&check_port_conflict={(checkPortConflict ? "true" : "false")}";
             var resp = await SendAuthorizedAsync(
                 HttpMethod.Put,
                 $"/v2/app_management/compose/{Uri.EscapeDataString(appName)}?{query}",
@@ -595,6 +641,7 @@ public class CasaOsApiClient
                     _session.AddNotification("App Updated", $"Applied new settings to {appName}.", "success");
                 return (true, dryRun ? "Compose YAML validated successfully." : $"Settings applied to {appName}. Container is redeploying.");
             }
+            _logger.LogWarning("SaveComposeYamlAsync failed for {App} (HTTP {Status}): {Body}", appName, (int)resp.StatusCode, body);
             return (false, ExtractMessage(body) ?? $"Failed (HTTP {(int)resp.StatusCode}): {body}");
         }
         catch (Exception ex)

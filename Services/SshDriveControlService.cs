@@ -21,6 +21,18 @@ public class DriveWakeReport
     public string RawDiagnostics { get; set; } = string.Empty;
 }
 
+public class SmartHealthDetails
+{
+    public string DevicePath { get; set; } = string.Empty;
+    public string Health { get; set; } = "Unknown";
+    public bool DriveInStandby { get; set; }
+    public string Temperature { get; set; } = "—";
+    public string PowerOnHours { get; set; } = "—";
+    public string LoadCycleCount { get; set; } = "—";
+    public string ReallocatedSectors { get; set; } = "—";
+    public string RawOutput { get; set; } = string.Empty;
+}
+
 public class SshDriveControlService : IDisposable
 {
     private static readonly Regex SafeDeviceRegex = new(@"^/dev/(sd[a-z]{1,3}|nvme\d+n\d+|hd[a-z])$", RegexOptions.Compiled);
@@ -327,6 +339,294 @@ public class SshDriveControlService : IDisposable
 
     private static bool ValidateDevice(string path) =>
         !string.IsNullOrWhiteSpace(path) && SafeDeviceRegex.IsMatch(path.Trim());
+
+    // =========================================================================
+    // Persistent /etc/hdparm.conf & Full Non-Waking SMART Details
+    // =========================================================================
+
+    private static readonly HashSet<string> DemoPersistedDrives = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<string> DemoFstabMounts = new(StringComparer.OrdinalIgnoreCase) { "/DATA", "/" };
+
+    public async Task<(bool Ok, string Message)> PersistHdparmConfigAsync(string devicePath, int? spindownCode, int? apmLevel)
+    {
+        if (!ValidateDevice(devicePath)) return (false, "Invalid block device path.");
+        if (devicePath.Contains("nvme", StringComparison.OrdinalIgnoreCase))
+            return (false, "NVMe SSDs do not use /etc/hdparm.conf.");
+
+        if (_session.IsDemoMode)
+        {
+            DemoPersistedDrives.Add(devicePath);
+            _session.AddNotification("hdparm Persisted", $"Saved /etc/hdparm.conf rule for {devicePath} (Demo).", "success");
+            return (true, $"Persisted hdparm settings for {devicePath} in /etc/hdparm.conf (Demo).");
+        }
+
+        if (!IsConnected) return (false, "Connect the SSH Bridge first.");
+
+        // Resolve stable /dev/disk/by-id/... path so rebooting doesn't break if /dev/sda <-> /dev/sdb swaps
+        var devName = Path.GetFileName(devicePath.Trim());
+        var (_, byIdOut, _) = await RunSudoCommandAsync($"ls -l /dev/disk/by-id/ 2>/dev/null | grep -E '/{devName}$' | grep -v 'wwn-' | head -n 1 | awk '{{print $9}}' || true");
+        var targetDev = !string.IsNullOrWhiteSpace(byIdOut) ? $"/dev/disk/by-id/{byIdOut.Trim()}" : devicePath.Trim();
+        var markerKey = Regex.Replace(devName, @"[^a-zA-Z0-9_-]", "");
+
+        var lines = new List<string>
+        {
+            $"# HEXCASA-START-{markerKey}",
+            $"{targetDev} {{"
+        };
+        if (spindownCode.HasValue && spindownCode.Value >= 0 && spindownCode.Value <= 251)
+            lines.Add($"    spindown_time = {spindownCode.Value}");
+        if (apmLevel.HasValue && apmLevel.Value >= 1 && apmLevel.Value <= 255)
+            lines.Add($"    apm = {apmLevel.Value}");
+        lines.Add("}");
+        lines.Add($"# HEXCASA-END-{markerKey}");
+
+        var block = string.Join("\n", lines);
+        var b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(block + "\n"));
+
+        // Backup existing /etc/hdparm.conf once, remove any previous HexCasa block for this drive, append updated block
+        var cmd = $"bash -c \"[ -f /etc/hdparm.conf ] && cp -n /etc/hdparm.conf /etc/hdparm.conf.hexcasa.bak || touch /etc/hdparm.conf; " +
+                  $"sed -i '/# HEXCASA-START-{markerKey}/,/# HEXCASA-END-{markerKey}/d' /etc/hdparm.conf; " +
+                  $"echo '{b64}' | base64 -d >> /etc/hdparm.conf\"";
+
+        var (ok, _, err) = await RunSudoCommandAsync(cmd);
+        if (ok)
+        {
+            _session.AddNotification("hdparm Persisted", $"Saved reboot-persistent power rule for {targetDev} in /etc/hdparm.conf.", "success");
+            return (true, $"Persisted to /etc/hdparm.conf using stable ID: {targetDev}");
+        }
+        return (false, $"Failed to write /etc/hdparm.conf: {err}");
+    }
+
+    public async Task<(bool Ok, string Message)> RemovePersistedHdparmAsync(string devicePath)
+    {
+        if (!ValidateDevice(devicePath)) return (false, "Invalid block device path.");
+        if (_session.IsDemoMode)
+        {
+            DemoPersistedDrives.Remove(devicePath);
+            return (true, $"Removed /etc/hdparm.conf rule for {devicePath} (Demo).");
+        }
+        if (!IsConnected) return (false, "Connect the SSH Bridge first.");
+
+        var devName = Regex.Replace(Path.GetFileName(devicePath.Trim()), @"[^a-zA-Z0-9_-]", "");
+        var (ok, _, err) = await RunSudoCommandAsync($"bash -c \"[ -f /etc/hdparm.conf ] && sed -i '/# HEXCASA-START-{devName}/,/# HEXCASA-END-{devName}/d' /etc/hdparm.conf || true\"");
+        return ok ? (true, $"Removed persisted hdparm rule for {devicePath}.") : (false, err);
+    }
+
+    public async Task<HashSet<string>> GetPersistedHdparmDrivesAsync()
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (_session.IsDemoMode) return new HashSet<string>(DemoPersistedDrives, StringComparer.OrdinalIgnoreCase);
+        if (!IsConnected) return set;
+
+        var (ok, outText, _) = await RunSudoCommandAsync("grep -oE '# HEXCASA-START-[a-zA-Z0-9_-]+' /etc/hdparm.conf 2>/dev/null || true");
+        if (!ok || string.IsNullOrWhiteSpace(outText)) return set;
+
+        foreach (var line in outText.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var dev = line.Replace("# HEXCASA-START-", "").Trim();
+            if (!string.IsNullOrWhiteSpace(dev)) set.Add($"/dev/{dev}");
+        }
+        return set;
+    }
+
+    public async Task<SmartHealthDetails> GetFullSmartDetailsAsync(string devicePath)
+    {
+        var details = new SmartHealthDetails { DevicePath = devicePath };
+        if (!ValidateDevice(devicePath)) return details;
+
+        if (_session.IsDemoMode)
+        {
+            return new SmartHealthDetails
+            {
+                DevicePath = devicePath,
+                Health = "PASSED",
+                Temperature = "33 °C",
+                PowerOnHours = "4,128 hrs",
+                LoadCycleCount = "1,420",
+                ReallocatedSectors = "0",
+                RawOutput = $"smartctl -n standby -H -A {devicePath}\nSMART overall-health self-assessment test result: PASSED\n  5 Reallocated_Sector_Ct   0\n  9 Power_On_Hours          4128\n193 Load_Cycle_Count        1420\n194 Temperature_Celsius     33 (Demo)"
+            };
+        }
+
+        if (!IsConnected)
+        {
+            details.RawOutput = "Connect the SSH Bridge first.";
+            return details;
+        }
+        if (!SmartctlInstalled)
+        {
+            details.RawOutput = "smartctl (smartmontools) is not installed on the host. Install via Terminal: sudo apt install -y smartmontools";
+            return details;
+        }
+
+        // -n standby guarantees we NEVER wake a sleeping HDD!
+        var (_, outText, errText) = await RunSudoCommandAsync($"smartctl -n standby -H -A {devicePath} || true");
+        var combined = string.IsNullOrWhiteSpace(outText) ? errText : outText;
+        details.RawOutput = combined;
+
+        if (combined.Contains("STANDBY", StringComparison.OrdinalIgnoreCase) && combined.Contains("exit", StringComparison.OrdinalIgnoreCase))
+        {
+            details.DriveInStandby = true;
+            details.Health = "Standby (Sleeping)";
+            return details;
+        }
+
+        if (combined.Contains("PASSED", StringComparison.OrdinalIgnoreCase)) details.Health = "PASSED";
+        else if (combined.Contains("FAILED", StringComparison.OrdinalIgnoreCase)) details.Health = "FAILED";
+
+        foreach (var line in combined.Split('\n'))
+        {
+            var t = line.Trim();
+            if (t.Contains("Power_On_Hours", StringComparison.OrdinalIgnoreCase))
+                details.PowerOnHours = LastToken(t) + " hrs";
+            else if (t.Contains("Load_Cycle_Count", StringComparison.OrdinalIgnoreCase))
+                details.LoadCycleCount = LastToken(t);
+            else if (t.Contains("Reallocated_Sector", StringComparison.OrdinalIgnoreCase))
+                details.ReallocatedSectors = LastToken(t);
+            else if (t.Contains("Temperature_Celsius", StringComparison.OrdinalIgnoreCase) || t.Contains("Airflow_Temperature", StringComparison.OrdinalIgnoreCase))
+            {
+                var m = Regex.Match(t, @"\b(\d{2})\s*(\(|$)");
+                details.Temperature = m.Success ? $"{m.Groups[1].Value} °C" : LastToken(t) + " °C";
+            }
+            else if (t.StartsWith("Temperature:", StringComparison.OrdinalIgnoreCase))
+                details.Temperature = t.Split(':', 2)[1].Trim();
+            else if (t.StartsWith("Power On Hours:", StringComparison.OrdinalIgnoreCase))
+                details.PowerOnHours = t.Split(':', 2)[1].Trim() + " hrs";
+        }
+
+        return details;
+    }
+
+    private static string LastToken(string line)
+    {
+        var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length > 0 ? parts[^1] : "—";
+    }
+
+    // =========================================================================
+    // Persistent /etc/fstab Mounts (SMB/CIFS with 0600 cred file, NFS, Local)
+    // =========================================================================
+
+    public async Task<HashSet<string>> GetFstabMountPointsAsync()
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (_session.IsDemoMode) return new HashSet<string>(DemoFstabMounts, StringComparer.OrdinalIgnoreCase);
+        if (!IsConnected) return set;
+
+        var (ok, outText, _) = await RunSudoCommandAsync("awk '!/^#/ && NF>=2 {print $2}' /etc/fstab 2>/dev/null || true");
+        if (!ok || string.IsNullOrWhiteSpace(outText)) return set;
+
+        foreach (var line in outText.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            set.Add(line.Replace("\\040", " "));
+        return set;
+    }
+
+    public async Task<(bool Ok, string Message)> PersistMountInFstabAsync(HexCasa.Models.MountRequest req)
+    {
+        if (string.IsNullOrWhiteSpace(req.MountName) || string.IsNullOrWhiteSpace(req.Source))
+            return (false, "Mount folder name and source are required.");
+
+        var cleanName = req.MountName.Trim().Trim('/');
+        var mountPoint = cleanName.StartsWith("mnt/", StringComparison.OrdinalIgnoreCase)
+            ? "/" + cleanName
+            : $"/mnt/{cleanName}";
+
+        if (!SafeMountRegex.IsMatch(mountPoint))
+            return (false, "Mount point contains unsupported characters.");
+
+        if (_session.IsDemoMode)
+        {
+            DemoFstabMounts.Add(mountPoint);
+            _session.AddNotification("Mount Persisted", $"{mountPoint} added to /etc/fstab (Demo).", "success");
+            return (true, $"{mountPoint} is now persistent across reboots (/etc/fstab, Demo).");
+        }
+
+        if (!IsConnected) return (false, "Connect the SSH Bridge first to write /etc/fstab.");
+
+        var slug = Regex.Replace(Path.GetFileName(mountPoint), @"[^a-zA-Z0-9_-]", "_");
+        if (string.IsNullOrWhiteSpace(slug)) slug = "share";
+
+        var fsType = string.IsNullOrWhiteSpace(req.MountType) ? "cifs" : req.MountType.Trim().ToLowerInvariant();
+        var options = new List<string>();
+
+        if (fsType == "cifs")
+        {
+            if (!string.IsNullOrWhiteSpace(req.Username))
+            {
+                var credFile = $"/etc/hexcasa-creds/{slug}.cred";
+                var credBody = $"username={req.Username.Trim()}\npassword={req.Password ?? ""}\n";
+                var credB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(credBody));
+                var credCmd = $"bash -c \"mkdir -p /etc/hexcasa-creds && chmod 700 /etc/hexcasa-creds && echo '{credB64}' | base64 -d > '{credFile}' && chmod 600 '{credFile}'\"";
+                var (cOk, _, cErr) = await RunSudoCommandAsync(credCmd);
+                if (!cOk) return (false, $"Failed to save SMB credentials file: {cErr}");
+                options.Add($"credentials={credFile}");
+            }
+            else
+            {
+                options.Add("guest");
+            }
+            options.Add("vers=3.0");
+            options.Add("iocharset=utf8");
+            options.Add("_netdev");
+            options.Add("nofail");
+            options.Add("x-systemd.automount");
+        }
+        else if (fsType == "nfs")
+        {
+            options.Add("defaults");
+            options.Add("_netdev");
+            options.Add("nofail");
+            options.Add("x-systemd.automount");
+        }
+        else
+        {
+            options.Add("defaults");
+            options.Add("nofail");
+        }
+
+        if (!string.IsNullOrWhiteSpace(req.ExtraOptions))
+            options.Add(req.ExtraOptions.Trim());
+
+        var fstabSource = req.Source.Trim().Replace(" ", "\\040");
+        var fstabMp = mountPoint.Replace(" ", "\\040");
+        var fstabLine = $"{fstabSource} {fstabMp} {fsType} {string.Join(",", options)} 0 0 # HEXCASA-MOUNT-{slug}";
+        var lineB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(fstabLine + "\n"));
+
+        var cmd = $"bash -c \"mkdir -p '{mountPoint}' && cp -n /etc/fstab /etc/fstab.hexcasa.bak || true; " +
+                  $"sed -i '\\|# HEXCASA-MOUNT-{slug}$|d' /etc/fstab; " +
+                  $"echo '{lineB64}' | base64 -d >> /etc/fstab && systemctl daemon-reload && (mountpoint -q '{mountPoint}' || mount '{mountPoint}')\"";
+
+        var (ok, _, err) = await RunSudoCommandAsync(cmd);
+        if (ok)
+        {
+            _session.AddNotification("Persistent Mount Saved", $"{mountPoint} added to /etc/fstab (survives reboot).", "success");
+            return (true, $"Saved {mountPoint} to /etc/fstab with nofail + _netdev (will auto-mount after reboot).");
+        }
+        return (false, $"Failed to persist mount in /etc/fstab: {err}");
+    }
+
+    public async Task<(bool Ok, string Message)> RemoveMountFromFstabAsync(string mountPoint)
+    {
+        if (!SafeMountRegex.IsMatch(mountPoint)) return (false, "Invalid mount point.");
+
+        if (_session.IsDemoMode)
+        {
+            DemoFstabMounts.Remove(mountPoint);
+            return (true, $"Removed {mountPoint} from /etc/fstab (Demo).");
+        }
+        if (!IsConnected) return (false, "Connect the SSH Bridge first.");
+
+        var slug = Regex.Replace(Path.GetFileName(mountPoint.TrimEnd('/')), @"[^a-zA-Z0-9_-]", "_");
+        var escapedMp = mountPoint.Replace(" ", "\\040").Replace("/", "\\/");
+        var cmd = $"bash -c \"sed -i '\\|# HEXCASA-MOUNT-{slug}$|d' /etc/fstab; " +
+                  $"sed -i '/[[:space:]]{escapedMp}[[:space:]]/d' /etc/fstab; " +
+                  $"rm -f '/etc/hexcasa-creds/{slug}.cred'; systemctl daemon-reload\"";
+
+        var (ok, _, err) = await RunSudoCommandAsync(cmd);
+        return ok
+            ? (true, $"Removed {mountPoint} from /etc/fstab (it will no longer auto-mount on reboot).")
+            : (false, $"Failed to update /etc/fstab: {err}");
+    }
 
     // Tailscale status & install helpers for Remote Access
     public async Task<HexCasa.Models.TailscaleStatusInfo> CheckTailscaleStatusAsync()

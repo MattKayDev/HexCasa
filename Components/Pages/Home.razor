@@ -527,7 +527,7 @@
     private List<StorageVolume> PrimaryVolumes =>
         _volumes.Any(v => !v.IsBootPartition)
             ? _volumes.Where(v => !v.IsBootPartition).ToList()
-            : _volumes;
+            : (_util.SysDisk.Total > 0 ? new List<StorageVolume>() : _volumes);
 
     private ulong TotalStorageSize => PrimaryVolumes.Count > 0 ? PrimaryVolumes.Aggregate(0UL, (a, v) => a + v.Size) : _util.SysDisk.Total;
     private ulong TotalStorageUsed => PrimaryVolumes.Count > 0 ? PrimaryVolumes.Aggregate(0UL, (a, v) => a + v.Used) : _util.SysDisk.Used;

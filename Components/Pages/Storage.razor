@@ -82,6 +82,13 @@
                             <div style="display:flex; gap:6px; flex-shrink:0; flex-wrap:wrap; justify-content:flex-end;">
                                 <span class="badge badge-blue mono">@(string.IsNullOrWhiteSpace(m.FsType) ? "mount" : m.FsType.ToUpperInvariant())</span>
                                 <span class="badge @(m.Health == "Low Space" ? "badge-amber" : "badge-green")">@m.Health</span>
+                                @if (Ssh.IsConnected && m.MountPoint != "/" && m.MountPoint != "/DATA")
+                                {
+                                    var isPersisted = _fstabMounts.Contains(m.MountPoint);
+                                    <span class="badge @(isPersisted ? "badge-green" : "badge-amber")">
+                                        @(isPersisted ? "Persistent (fstab)" : "This Boot Only")
+                                    </span>
+                                }
                                 @if (m.Temperature > 0)
                                 {
                                     <span class="badge badge-muted mono">@($"{m.Temperature}°C")</span>
@@ -119,8 +126,21 @@
                             </div>
                         }
 
-                        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding-top:8px; border-top:1px solid var(--border-subtle);">
-                            <a class="btn btn-sm" href="@($"/folders?path={Uri.EscapeDataString(m.MountPoint)}")">Browse Files</a>
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; padding-top:8px; border-top:1px solid var(--border-subtle);">
+                            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                                <a class="btn btn-sm" href="@($"/folders?path={Uri.EscapeDataString(m.MountPoint)}")">Browse Files</a>
+                                @if (m.MountPoint != "/" && m.MountPoint != "/DATA")
+                                {
+                                    @if (Ssh.IsConnected && _fstabMounts.Contains(m.MountPoint))
+                                    {
+                                        <button class="btn btn-sm" @onclick="() => RemoveMountFstabAsync(m.MountPoint)">Remove fstab</button>
+                                    }
+                                    else
+                                    {
+                                        <button class="btn btn-sm btn-primary" @onclick="() => OpenPersistMountModal(m)">Make Persistent</button>
+                                    }
+                                }
+                            </div>
                             @if (m.MountPoint != "/" && m.MountPoint != "/DATA")
                             {
                                 <button class="btn btn-sm btn-danger" @onclick="() => _confirmUnmount = m">Unmount</button>
@@ -262,6 +282,10 @@
                                     <div style="display:flex; gap:6px; align-items:center; margin-top:2px; flex-wrap:wrap;">
                                         <span class="badge badge-muted mono" style="font-size:10px;">@d.Tran.ToUpperInvariant()</span>
                                         <span class="badge badge-green" style="font-size:10px;">@d.Health</span>
+                                        @if (_persistedHdparmDrives.Contains(devPath))
+                                        {
+                                            <span class="badge badge-purple" style="font-size:10px;">hdparm.conf</span>
+                                        }
                                         @if (!string.IsNullOrWhiteSpace(d.Serial))
                                         {
                                             <span class="mono" style="font-size:11px; color:var(--text-muted);">@d.Serial</span>
@@ -478,6 +502,62 @@
                         </div>
                     </div>
 
+                    @* Persist to /etc/hdparm.conf Across Reboots *@
+                    <div style="padding:14px 16px; border-radius:12px; background:var(--bg-surface-2); border:1px solid rgba(139,92,246,0.3); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                        <div>
+                            <div style="display:flex; align-items:center; gap:8px;">
+                                <strong style="font-size:13.5px;">Persist Across Reboots (<span class="mono">/etc/hdparm.conf</span>)</strong>
+                                @if (_persistedHdparmDrives.Contains(devPath))
+                                {
+                                    <span class="badge badge-green">Persisted</span>
+                                }
+                            </div>
+                            <div style="font-size:12px; color:var(--text-secondary); margin-top:2px;">
+                                Saves the selected Spindown Timer &amp; APM level using stable <span class="mono">/dev/disk/by-id</span> so your 16 TB drives stay quiet after rebooting.
+                            </div>
+                        </div>
+                        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                            <button class="btn btn-sm btn-primary" disabled="@_driveModalBusy" @onclick="() => PersistHdparmAsync(devPath)">Save to hdparm.conf</button>
+                            @if (_persistedHdparmDrives.Contains(devPath))
+                            {
+                                <button class="btn btn-sm btn-danger" disabled="@_driveModalBusy" @onclick="() => RemovePersistedHdparmAsync(devPath)">Remove Rule</button>
+                            }
+                        </div>
+                    </div>
+
+                    @* Full Non-Waking SMART Health Details *@
+                    <div style="padding:14px 16px; border-radius:12px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); display:flex; flex-direction:column; gap:10px;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                            <div>
+                                <strong style="font-size:13.5px;">Full SMART Health (Non-Waking)</strong>
+                                <div style="font-size:12px; color:var(--text-secondary);">Runs <span class="mono">smartctl -n standby</span> — reads hours, load cycles &amp; bad sectors without waking sleeping platters</div>
+                            </div>
+                            <button class="btn btn-sm" disabled="@_driveModalBusy" @onclick="() => LoadSmartDetailsAsync(devPath)">Inspect SMART</button>
+                        </div>
+                        @if (_smartDetails is not null)
+                        {
+                            <div style="display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:8px;">
+                                <div style="padding:10px; border-radius:9px; background:var(--bg-surface); border:1px solid var(--border-subtle);">
+                                    <div style="font-size:10.5px; color:var(--text-muted);">Health</div>
+                                    <div class="mono" style="font-weight:700; font-size:13px; margin-top:3px; color:@(_smartDetails.Health == "FAILED" ? "var(--red)" : "var(--green)");">@_smartDetails.Health</div>
+                                </div>
+                                <div style="padding:10px; border-radius:9px; background:var(--bg-surface); border:1px solid var(--border-subtle);">
+                                    <div style="font-size:10.5px; color:var(--text-muted);">Power-On</div>
+                                    <div class="mono" style="font-weight:700; font-size:13px; margin-top:3px;">@_smartDetails.PowerOnHours</div>
+                                </div>
+                                <div style="padding:10px; border-radius:9px; background:var(--bg-surface); border:1px solid var(--border-subtle);">
+                                    <div style="font-size:10.5px; color:var(--text-muted);">Load Cycles</div>
+                                    <div class="mono" style="font-weight:700; font-size:13px; margin-top:3px;">@_smartDetails.LoadCycleCount</div>
+                                </div>
+                                <div style="padding:10px; border-radius:9px; background:var(--bg-surface); border:1px solid var(--border-subtle);">
+                                    <div style="font-size:10.5px; color:var(--text-muted);">Reallocated</div>
+                                    <div class="mono" style="font-weight:700; font-size:13px; margin-top:3px;">@_smartDetails.ReallocatedSectors</div>
+                                </div>
+                            </div>
+                            <pre class="hex-code-block" style="max-height:180px;">@_smartDetails.RawOutput</pre>
+                        }
+                    </div>
+
                     @* What's Keeping This Drive Awake? *@
                     <div style="padding:14px 16px; border-radius:12px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); display:flex; flex-direction:column; gap:10px;">
                         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
@@ -562,12 +642,73 @@
                     <label class="hex-label">Extra Mount Options (optional)</label>
                     <input class="hex-input mono" @bind="_mountForm.ExtraOptions" placeholder="e.g. uid=1000,gid=1000" />
                 </div>
+
+                <div class="hex-pref-row">
+                    <div>
+                        <div style="font-size:13px; font-weight:500;">Persist Across Reboots (<span class="mono">/etc/fstab</span>)</div>
+                        <div style="font-size:11.5px; color:var(--text-muted);">Saves SMB creds in <span class="mono">0600</span> file &amp; adds safe <span class="mono">_netdev,nofail</span> mount (requires SSH Bridge)</div>
+                    </div>
+                    <label class="hex-switch">
+                        <input type="checkbox" @bind="_mountForm.PersistAcrossReboot" />
+                        <span class="hex-switch-slider"></span>
+                    </label>
+                </div>
             </div>
 
             <div style="padding:14px 22px; border-top:1px solid var(--border-subtle); display:flex; justify-content:flex-end; gap:10px; background:var(--bg-surface-2);">
                 <button class="btn" @onclick="() => _showMountModal = false">Cancel</button>
                 <button class="btn btn-primary" disabled="@_mounting" @onclick="SubmitMountAsync">
                     @(_mounting ? "Mounting..." : "Mount to /mnt/")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@* Make Existing Mount Persistent (/etc/fstab) Modal *@
+@if (_persistTargetMount is not null)
+{
+    <div class="hex-overlay" @onclick="() => _persistTargetMount = null">
+        <div class="hex-modal" style="max-width:500px;" @onclick:stopPropagation="true">
+            <div style="padding:18px 22px; border-bottom:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center;">
+                <div>
+                    <strong style="font-size:16px;">Make @_persistTargetMount.MountPoint Persistent</strong>
+                    <div class="mono" style="font-size:11.5px; color:var(--text-muted);">@_persistTargetMount.Source • @_persistTargetMount.FsType</div>
+                </div>
+                <button class="btn btn-sm btn-ghost" @onclick="() => _persistTargetMount = null">Close</button>
+            </div>
+            <div style="padding:18px 22px; display:flex; flex-direction:column; gap:14px;">
+                @if (!Ssh.IsConnected)
+                {
+                    <div style="padding:12px 14px; border-radius:10px; background:var(--amber-dim); color:var(--amber); font-size:12.5px; display:flex; justify-content:space-between; align-items:center; gap:10px;">
+                        <span>Connect the SSH Bridge first to write <span class="mono">/etc/fstab</span>.</span>
+                        <button class="btn btn-sm btn-primary" @onclick="() => { _persistTargetMount = null; OpenSshModal(); }">Connect SSH</button>
+                    </div>
+                }
+                else
+                {
+                    <p style="margin:0; font-size:12.5px; color:var(--text-secondary); line-height:1.5;">
+                        Writes a safe <span class="mono">_netdev,nofail,x-systemd.automount</span> entry to <span class="mono">/etc/fstab</span> so this share automatically reconnects after every reboot without blocking boot.
+                    </p>
+                    @if (_persistTargetMount.FsType.Contains("cifs", StringComparison.OrdinalIgnoreCase) || _persistTargetMount.FsType.Contains("smb", StringComparison.OrdinalIgnoreCase))
+                    {
+                        <div class="hex-grid-2">
+                            <div>
+                                <label class="hex-label">SMB Username (blank = Guest)</label>
+                                <input class="hex-input" @bind="_persistSmbUser" placeholder="username" />
+                            </div>
+                            <div>
+                                <label class="hex-label">SMB Password</label>
+                                <input class="hex-input" type="password" @bind="_persistSmbPass" placeholder="••••••••" />
+                            </div>
+                        </div>
+                    }
+                }
+            </div>
+            <div style="padding:14px 22px; border-top:1px solid var(--border-subtle); display:flex; justify-content:flex-end; gap:10px; background:var(--bg-surface-2);">
+                <button class="btn" @onclick="() => _persistTargetMount = null">Cancel</button>
+                <button class="btn btn-primary" disabled="@(!Ssh.IsConnected || _mounting)" @onclick="ConfirmPersistExistingMountAsync">
+                    @(_mounting ? "Saving..." : "Save to /etc/fstab")
                 </button>
             </div>
         </div>
@@ -656,6 +797,12 @@
     private string? _driveModalMsg;
     private bool _driveModalError;
     private DriveWakeReport? _wakeReport;
+    private SmartHealthDetails? _smartDetails;
+    private HashSet<string> _persistedHdparmDrives = new(StringComparer.OrdinalIgnoreCase);
+    private HashSet<string> _fstabMounts = new(StringComparer.OrdinalIgnoreCase);
+    private MountEntry? _persistTargetMount;
+    private string _persistSmbUser = "";
+    private string _persistSmbPass = "";
 
     private List<MountEntry> FilteredMounts => _mountFilter == "mnt"
         ? _mounts.Where(m => m.IsMntFolder).ToList()
@@ -680,6 +827,11 @@
         _volumes = vTask.Result;
         _disks = dTask.Result;
         _usbAutoMount = usbTask.Result;
+        if (Ssh.IsConnected)
+        {
+            _persistedHdparmDrives = await Ssh.GetPersistedHdparmDrivesAsync();
+            _fstabMounts = await Ssh.GetFstabMountPointsAsync();
+        }
         _loading = false;
     }
 
@@ -693,15 +845,75 @@
     {
         _mounting = true;
         StateHasChanged();
-        var (ok, msg) = await Api.MountShareAsync(_mountForm);
+
+        (bool ok, string msg) res;
+        if (_mountForm.PersistAcrossReboot)
+        {
+            if (!Ssh.IsConnected)
+            {
+                _mounting = false;
+                _bannerMsg = "Connect the SSH Bridge first to persist mounts in /etc/fstab (or turn off Persist Across Reboots to mount for this boot only).";
+                _bannerError = true;
+                return;
+            }
+            res = await Ssh.PersistMountInFstabAsync(_mountForm);
+        }
+        else
+        {
+            res = await Api.MountShareAsync(_mountForm);
+        }
+
         _mounting = false;
-        _bannerMsg = msg;
-        _bannerError = !ok;
-        if (ok)
+        _bannerMsg = res.msg;
+        _bannerError = !res.ok;
+        if (res.ok)
         {
             _showMountModal = false;
             await LoadAsync();
         }
+    }
+
+    private void OpenPersistMountModal(MountEntry m)
+    {
+        _persistTargetMount = m;
+        _persistSmbUser = "";
+        _persistSmbPass = "";
+    }
+
+    private async Task ConfirmPersistExistingMountAsync()
+    {
+        if (_persistTargetMount is null) return;
+        _mounting = true;
+        StateHasChanged();
+
+        var req = new MountRequest
+        {
+            MountName = _persistTargetMount.MountPoint.TrimStart('/'),
+            MountType = string.IsNullOrWhiteSpace(_persistTargetMount.FsType) ? "cifs" : _persistTargetMount.FsType,
+            Source = _persistTargetMount.Source,
+            Username = _persistSmbUser,
+            Password = _persistSmbPass,
+            PersistAcrossReboot = true
+        };
+
+        var (ok, msg) = await Ssh.PersistMountInFstabAsync(req);
+        _mounting = false;
+        _persistSmbPass = "";
+        _bannerMsg = msg;
+        _bannerError = !ok;
+        if (ok)
+        {
+            _persistTargetMount = null;
+            _fstabMounts = await Ssh.GetFstabMountPointsAsync();
+        }
+    }
+
+    private async Task RemoveMountFstabAsync(string mountPoint)
+    {
+        var (ok, msg) = await Ssh.RemoveMountFromFstabAsync(mountPoint);
+        _bannerMsg = msg;
+        _bannerError = !ok;
+        if (ok) _fstabMounts = await Ssh.GetFstabMountPointsAsync();
     }
 
     private async Task ConfirmUnmountAsync()
@@ -759,6 +971,8 @@
             _bannerMsg = msg;
             _bannerError = false;
             _showSshModal = false;
+            _persistedHdparmDrives = await Ssh.GetPersistedHdparmDrivesAsync();
+            _fstabMounts = await Ssh.GetFstabMountPointsAsync();
             if (Ssh.HdparmInstalled) await CheckAllPowerStatesAsync();
         }
     }
@@ -811,6 +1025,7 @@
         _driveModalMsg = null;
         _driveModalError = false;
         _wakeReport = null;
+        _smartDetails = null;
         if (Ssh.IsConnected)
         {
             var devPath = string.IsNullOrWhiteSpace(drive.Path) ? $"/dev/{drive.Name}" : drive.Path;
@@ -884,6 +1099,36 @@
         var devPath = string.IsNullOrWhiteSpace(drive.Path) ? $"/dev/{drive.Name}" : drive.Path;
         var mp = drive.Children.FirstOrDefault(c => !string.IsNullOrWhiteSpace(c.MountPoint))?.MountPoint;
         _wakeReport = await Ssh.InspectDriveActivityAsync(devPath, mp);
+        _driveModalBusy = false;
+    }
+
+    private async Task PersistHdparmAsync(string devPath)
+    {
+        _driveModalBusy = true;
+        StateHasChanged();
+        var (ok, msg) = await Ssh.PersistHdparmConfigAsync(devPath, _selectedSpindownCode, _selectedApmLevel);
+        _driveModalMsg = msg;
+        _driveModalError = !ok;
+        if (ok) _persistedHdparmDrives = await Ssh.GetPersistedHdparmDrivesAsync();
+        _driveModalBusy = false;
+    }
+
+    private async Task RemovePersistedHdparmAsync(string devPath)
+    {
+        _driveModalBusy = true;
+        StateHasChanged();
+        var (ok, msg) = await Ssh.RemovePersistedHdparmAsync(devPath);
+        _driveModalMsg = msg;
+        _driveModalError = !ok;
+        if (ok) _persistedHdparmDrives = await Ssh.GetPersistedHdparmDrivesAsync();
+        _driveModalBusy = false;
+    }
+
+    private async Task LoadSmartDetailsAsync(string devPath)
+    {
+        _driveModalBusy = true;
+        StateHasChanged();
+        _smartDetails = await Ssh.GetFullSmartDetailsAsync(devPath);
         _driveModalBusy = false;
     }
 

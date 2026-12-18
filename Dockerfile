@@ -1,5 +1,5 @@
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
-ARG HEXCASA_VERSION=1.1.1
+ARG HEXCASA_VERSION=1.2.0
 WORKDIR /src
 COPY ["HexCasa.csproj", "./"]
 RUN dotnet restore "HexCasa.csproj"
