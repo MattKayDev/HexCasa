@@ -603,12 +603,15 @@ public class CasaOsApiClient
         }
     }
 
+    private static readonly HashSet<string> DemoUpdatedApps = new(StringComparer.OrdinalIgnoreCase);
+
     public async Task<(bool Ok, string Message)> UpdateAppImageAsync(string appName)
     {
         if (_session.IsDemoMode)
         {
-            _session.AddNotification("App Image Checked", $"{appName} is up to date (Demo).", "info");
-            return (true, $"{appName} is already on the latest image (Demo).");
+            DemoUpdatedApps.Add(appName);
+            _session.AddNotification("App Image Updated", $"{appName} updated to latest image (Demo).", "success");
+            return (true, $"{appName} updated to the latest image (Demo).");
         }
 
         try
@@ -617,8 +620,8 @@ public class CasaOsApiClient
             var body = await resp.Content.ReadAsStringAsync();
             if (resp.IsSuccessStatusCode)
             {
-                _session.AddNotification("App Update Triggered", $"Updating image for {appName}.", "success");
-                return (true, $"Image update initiated for {appName}.");
+                _session.AddNotification("App Update Triggered", $"CasaOS is pulling the latest image for {appName}.", "info");
+                return (true, $"Update started for {appName} — CasaOS is pulling the new image in the background.");
             }
             return (false, ExtractMessage(body) ?? $"Update failed (HTTP {(int)resp.StatusCode})");
         }
@@ -626,6 +629,59 @@ public class CasaOsApiClient
         {
             return (false, ex.Message);
         }
+    }
+
+    // Returns map of appId -> status ("idle" = update ready, "updating" = CasaOS is currently pulling/recreating)
+    public async Task<Dictionary<string, string>> GetUpgradableAppsAsync()
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (_session.IsDemoMode)
+        {
+            if (!DemoUpdatedApps.Contains("plex")) result["plex"] = "idle";
+            if (!DemoUpdatedApps.Contains("immich")) result["immich"] = "idle";
+            return result;
+        }
+
+        try
+        {
+            var resp = await SendAuthorizedAsync(HttpMethod.Get, "/v2/app_management/apps/upgradable");
+            if (!resp.IsSuccessStatusCode) return result;
+
+            var json = await resp.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("data", out var data)) return result;
+
+            if (data.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in data.EnumerateArray())
+                {
+                    if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+                    {
+                        result[item.GetString()!] = "idle";
+                    }
+                    else if (item.ValueKind == JsonValueKind.Object)
+                    {
+                        var id = GetString(item, "store_app_id", "name", "id");
+                        var status = GetString(item, "status");
+                        if (string.IsNullOrWhiteSpace(status)) status = "idle";
+                        if (!string.IsNullOrWhiteSpace(id)) result[id] = status;
+                    }
+                }
+            }
+            else if (data.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var prop in data.EnumerateObject())
+                {
+                    if (!string.IsNullOrWhiteSpace(prop.Name))
+                        result[prop.Name] = "idle";
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to check /v2/app_management/apps/upgradable");
+        }
+        return result;
     }
 
     public async Task<List<StoreApp>> GetAppStoreAsync()
