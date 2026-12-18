@@ -181,13 +181,16 @@
                 <div>
                     <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
                         <h2 class="hex-card-title">HexCasa Version &amp; Updates</h2>
-                        <span class="badge badge-purple mono">v@(AppVersion.CurrentVersion)</span>
+                        <span class="badge badge-purple mono">v@(AppVersion.ShortVersion)</span>
                         @if (_selfUpdateCheck?.UpdateAvailable == true)
                         {
                             <span class="badge badge-amber">v@_selfUpdateCheck.LatestVersion Available</span>
                         }
                     </div>
                     <p class="hex-card-subtitle">Check GitHub Releases or pull the newest <span class="mono">ghcr.io/mattkaydev/hexcasa:latest</span> image onto CasaOS</p>
+                    <div class="mono" style="font-size:11.5px; color:var(--text-muted); margin-top:6px; word-break:break-all;">
+                        Full build: v@(AppVersion.CurrentVersion)
+                    </div>
                 </div>
                 <div style="display:flex; gap:8px; flex-wrap:wrap;">
                     <button class="btn" disabled="@_checkingSelfUpdate" @onclick="CheckSelfUpdateAsync">

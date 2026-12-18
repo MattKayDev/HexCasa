@@ -18,6 +18,7 @@ public class AppVersionService
     private readonly IHttpClientFactory _httpClientFactory;
 
     public string CurrentVersion { get; }
+    public string ShortVersion { get; }
 
     public AppVersionService(IHttpClientFactory httpClientFactory)
     {
@@ -26,13 +27,24 @@ public class AppVersionService
         var infoVer = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
         if (!string.IsNullOrWhiteSpace(infoVer))
         {
-            // Keep clean version + optional short commit tag (e.g. 1.1.0 or 1.1.0-main.abc1234)
             CurrentVersion = infoVer.TrimStart('v');
         }
         else
         {
             CurrentVersion = asm.GetName().Version?.ToString(3) ?? "1.1.0";
         }
+
+        ShortVersion = FormatShortVersion(CurrentVersion);
+    }
+
+    private static string FormatShortVersion(string version)
+    {
+        var plusIdx = version.IndexOf('+');
+        if (plusIdx > 0 && version.Length > plusIdx + 5)
+        {
+            return version[..(plusIdx + 5)] + "…";
+        }
+        return version.Length > 16 ? version[..16] + "…" : version;
     }
 
     public async Task<HexCasaUpdateCheck> CheckLatestReleaseAsync()
