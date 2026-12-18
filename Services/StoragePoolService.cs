@@ -511,6 +511,143 @@ public class StoragePoolService
         return (false, $"zpool import failed: {err}");
     }
 
+    /// <summary>
+    /// Formats a single blank/unmounted block device as ext4 or xfs (GPT single partition)
+    /// and optionally mounts it at /mnt/&lt;label&gt; with persistent /etc/fstab (UUID + nofail).
+    /// </summary>
+    public async Task<(bool Ok, string Message)> FormatSingleDiskAsync(
+        string devicePath,
+        string fsType,
+        string label,
+        bool mountAndPersist = true)
+    {
+        devicePath = devicePath.Trim();
+        if (!SafeDevRegex.IsMatch(devicePath)) return (false, "Invalid block device path.");
+        var cleanFs = fsType.Equals("xfs", StringComparison.OrdinalIgnoreCase) ? "xfs" : "ext4";
+        var cleanLabel = Regex.Replace(label.Trim(), @"[^a-zA-Z0-9_-]", "");
+        if (string.IsNullOrWhiteSpace(cleanLabel)) cleanLabel = "DataDrive";
+        if (cleanLabel.Length > 16) cleanLabel = cleanLabel[..16];
+
+        var mountPoint = $"/mnt/{cleanLabel}";
+
+        if (_session.IsDemoMode)
+        {
+            _session.AddNotification("Disk Formatted", $"Formatted {devicePath} as {cleanFs} ({cleanLabel}) and mounted at {mountPoint} (Demo).", "success");
+            return (true, $"Formatted {devicePath} as {cleanFs} ({cleanLabel})" + (mountAndPersist ? $" and mounted at {mountPoint} (Demo)." : " (Demo)."));
+        }
+
+        if (!_ssh.IsConnected) return (false, "Connect the SSH Bridge first.");
+
+        // Safety check: refuse if any partition on this disk is currently mounted
+        var (_, mntCheck, _) = await _ssh.RunSudoCommandAsync($"lsblk -n -o MOUNTPOINT '{devicePath}' 2>/dev/null | grep -v '^$' || true");
+        if (!string.IsNullOrWhiteSpace(mntCheck))
+            return (false, $"Refusing to format {devicePath}: one or more partitions are currently mounted ({mntCheck.Trim()}). Unmount them first.");
+
+        var partPath = devicePath.Contains("nvme", StringComparison.OrdinalIgnoreCase)
+            ? $"{devicePath}p1"
+            : $"{devicePath}1";
+
+        var mkfsCmd = cleanFs == "xfs"
+            ? $"mkfs.xfs -f -L '{cleanLabel}' '{partPath}'"
+            : $"mkfs.ext4 -F -L '{cleanLabel}' '{partPath}'";
+
+        var script =
+            $"wipefs -a '{devicePath}' && " +
+            $"parted -s '{devicePath}' mklabel gpt mkpart primary 0% 100% && " +
+            $"partprobe '{devicePath}' && sleep 2 && " +
+            $"{mkfsCmd}";
+
+        var (okFmt, _, errFmt) = await _ssh.RunSudoCommandAsync($"bash -c \"{script}\"");
+        if (!okFmt)
+            return (false, $"Format failed: {errFmt}");
+
+        if (!mountAndPersist)
+            return (true, $"Formatted {partPath} as {cleanFs} (label: {cleanLabel}).");
+
+        var (_, uuidOut, _) = await _ssh.RunSudoCommandAsync($"blkid -s UUID -o value '{partPath}' 2>/dev/null || true");
+        var uuid = uuidOut.Trim();
+        var (okMnt, _, errMnt) = await _ssh.RunSudoCommandAsync($"mkdir -p '{mountPoint}' && mount '{partPath}' '{mountPoint}'");
+        if (!okMnt)
+            return (true, $"Formatted {partPath} as {cleanFs}, but mount failed: {errMnt}");
+
+        var sourceSpec = !string.IsNullOrWhiteSpace(uuid) ? $"UUID={uuid}" : partPath;
+        var marker = $"HEXCASA-DISK-{cleanLabel}";
+        var block = $"# {marker}-START\n{sourceSpec} {mountPoint} {cleanFs} defaults,nofail 0 2\n# {marker}-END\n";
+        var b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(block));
+        await _ssh.RunSudoCommandAsync(
+            $"bash -c \"cp -n /etc/fstab /etc/fstab.hexcasa.bak 2>/dev/null || true; " +
+            $"sed -i '/# {marker}-START/,/# {marker}-END/d' /etc/fstab; " +
+            $"echo '{b64}' | base64 -d >> /etc/fstab\"");
+
+        _session.AddNotification("Disk Formatted", $"Formatted {partPath} ({cleanFs}) and mounted at {mountPoint}.", "success");
+        return (true, $"Formatted {partPath} as {cleanFs}, mounted at {mountPoint}, and persisted in /etc/fstab.");
+    }
+
+    public async Task<(bool Ok, string Message)> CompressPathsAsync(string baseDir, IEnumerable<string> fullPaths, string archiveName)
+    {
+        var list = fullPaths.Where(p => SafePathRegex.IsMatch(p)).Distinct().ToList();
+        if (list.Count == 0) return (false, "No items selected to compress.");
+        var cleanName = Regex.Replace(archiveName.Trim(), @"[^a-zA-Z0-9._-]", "_");
+        if (!cleanName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) cleanName += ".zip";
+        var targetZip = $"{baseDir.TrimEnd('/')}/{cleanName}";
+
+        if (_session.IsDemoMode)
+        {
+            DemoDataProvider.CreateDemoFile(targetZip, $"Demo ZIP archive containing {list.Count} item(s)", 4096);
+            return (true, $"Created {cleanName} (Demo).");
+        }
+
+        if (!_ssh.IsConnected) return (false, "Connect the SSH Bridge (Storage → Enable Drive Control) to compress archives on the host.");
+
+        var relNames = list.Select(p => Path.GetFileName(p.TrimEnd('/'))).Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
+        var args = string.Join(" ", relNames.Select(n => $"'{n.Replace("'", "'\\''")}'"));
+        var safeDir = baseDir.Replace("'", "'\\''");
+        var safeZip = cleanName.Replace("'", "'\\''");
+
+        var cmd = $"bash -c \"command -v zip >/dev/null 2>&1 || (DEBIAN_FRONTEND=noninteractive apt-get update -qq && apt-get install -y -qq zip); cd '{safeDir}' && zip -r '{safeZip}' {args}\"";
+        var (ok, _, err) = await _ssh.RunSudoCommandAsync(cmd);
+        return ok ? (true, $"Created {cleanName}.") : (false, $"Compress failed: {err}");
+    }
+
+    public async Task<(bool Ok, string Message)> ExtractArchiveAsync(string archivePath, string destDir)
+    {
+        if (!SafePathRegex.IsMatch(archivePath) || !SafePathRegex.IsMatch(destDir))
+            return (false, "Invalid archive or destination path.");
+
+        var fileName = Path.GetFileName(archivePath);
+        if (_session.IsDemoMode)
+        {
+            var folderName = Path.GetFileNameWithoutExtension(fileName);
+            DemoDataProvider.CreateDemoFolder($"{destDir.TrimEnd('/')}/{folderName}");
+            return (true, $"Extracted {fileName} into {destDir} (Demo).");
+        }
+
+        if (!_ssh.IsConnected) return (false, "Connect the SSH Bridge (Storage → Enable Drive Control) to extract archives on the host.");
+
+        var safeArc = archivePath.Replace("'", "'\\''");
+        var safeDest = destDir.Replace("'", "'\\''");
+        string cmd;
+        if (fileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+        {
+            cmd = $"bash -c \"command -v unzip >/dev/null 2>&1 || (DEBIAN_FRONTEND=noninteractive apt-get update -qq && apt-get install -y -qq unzip); unzip -o '{safeArc}' -d '{safeDest}'\"";
+        }
+        else if (fileName.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase) || fileName.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase))
+        {
+            cmd = $"tar -xzf '{safeArc}' -C '{safeDest}'";
+        }
+        else if (fileName.EndsWith(".tar", StringComparison.OrdinalIgnoreCase))
+        {
+            cmd = $"tar -xf '{safeArc}' -C '{safeDest}'";
+        }
+        else
+        {
+            return (false, "Supported archive formats: .zip, .tar.gz, .tgz, .tar");
+        }
+
+        var (ok, _, err) = await _ssh.RunSudoCommandAsync(cmd);
+        return ok ? (true, $"Extracted {fileName} to {destDir}.") : (false, $"Extract failed: {err}");
+    }
+
     private async Task<(ulong Total, ulong Used, ulong Avail)> GetDfBytesAsync(string mountPoint)
     {
         var (ok, outStr, _) = await _ssh.RunSudoCommandAsync($"df -B1 --output=size,used,avail '{mountPoint}' 2>/dev/null | tail -n 1 || true");

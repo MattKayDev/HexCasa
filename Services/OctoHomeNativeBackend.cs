@@ -37,6 +37,9 @@ public class OctoHomeNativeBackend : ISystemBackend
     public Task<(bool Success, string? Error)> LoginAsync(string serverUrl, string username, string password) =>
         Task.FromResult<(bool, string?)>((false, "OctoHome native authentication is staged for a future release."));
 
+    public Task<(bool Ok, string Message)> ChangePasswordAsync(string oldPassword, string newPassword) =>
+        Task.FromResult(Staged("auth:change-password"));
+
     public Task<SystemUtilization> GetUtilizationAsync() =>
         Task.FromResult(_session.IsDemoMode ? DemoDataProvider.GetUtilization() : new SystemUtilization());
 

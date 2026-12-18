@@ -61,8 +61,24 @@
                         <button class="btn btn-primary" @onclick="SaveAndTestAsync" disabled="@_testing">
                             @(_testing ? "Testing..." : "Save & Test Connection")
                         </button>
+                        <button class="btn" @onclick="() => _showChangePwd = !_showChangePwd">Change CasaOS Password</button>
                         <button class="btn" @onclick="SwitchAccountAsync">Switch Account / Sign Out</button>
                     </div>
+
+                    @if (_showChangePwd)
+                    {
+                        <div style="padding:14px; border-radius:10px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); display:flex; flex-direction:column; gap:10px;">
+                            <strong style="font-size:13px;">Change CasaOS Account Password</strong>
+                            <input class="hex-input" type="password" @bind="_oldCasaPwd" placeholder="Current CasaOS password" />
+                            <input class="hex-input" type="password" @bind="_newCasaPwd" placeholder="New password (min 6 chars)" />
+                            <div style="display:flex; justify-content:flex-end; gap:8px;">
+                                <button class="btn btn-sm" @onclick="() => _showChangePwd = false">Cancel</button>
+                                <button class="btn btn-sm btn-primary" disabled="@_changingPwd" @onclick="ChangeCasaPasswordAsync">
+                                    @(_changingPwd ? "Updating..." : "Update Password")
+                                </button>
+                            </div>
+                        </div>
+                    }
 
                     @if (_connTest is not null)
                     {
@@ -652,6 +668,10 @@
     private bool _savingPort;
     private bool _confirmPortChange;
     private bool _testing;
+    private bool _showChangePwd;
+    private string _oldCasaPwd = "";
+    private string _newCasaPwd = "";
+    private bool _changingPwd;
     private ServerConnectionInfo? _connTest;
     private string? _message;
     private bool _messageError;
@@ -875,6 +895,21 @@
         await Session.SetServerUrlAsync(_serverUrl);
         _connTest = await Api.CheckConnectionAsync(_serverUrl);
         _testing = false;
+    }
+
+    private async Task ChangeCasaPasswordAsync()
+    {
+        _changingPwd = true;
+        var (ok, msg) = await Api.ChangePasswordAsync(_oldCasaPwd, _newCasaPwd);
+        _message = msg;
+        _messageError = !ok;
+        _changingPwd = false;
+        if (ok)
+        {
+            _oldCasaPwd = "";
+            _newCasaPwd = "";
+            _showChangePwd = false;
+        }
     }
 
     private async Task SwitchAccountAsync()

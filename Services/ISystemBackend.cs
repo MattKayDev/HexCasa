@@ -24,6 +24,7 @@ public interface ISystemBackend
     // Connection & Authentication
     Task<ServerConnectionInfo> CheckConnectionAsync(string? serverUrl = null);
     Task<(bool Success, string? Error)> LoginAsync(string serverUrl, string username, string password);
+    Task<(bool Ok, string Message)> ChangePasswordAsync(string oldPassword, string newPassword);
 
     // System Telemetry, Logs & Power
     Task<SystemUtilization> GetUtilizationAsync();

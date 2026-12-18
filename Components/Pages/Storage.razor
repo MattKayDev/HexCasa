@@ -409,6 +409,7 @@
                                 <td>
                                     <div style="display:flex; gap:6px; flex-wrap:wrap;">
                                         <button class="btn btn-sm btn-primary" @onclick="() => OpenDriveControlAsync(d)">Control</button>
+                                        <button class="btn btn-sm" @onclick="() => OpenFormatDiskModal(d)" title="Format blank drive as ext4 or xfs">Format</button>
                                         @if (!devPath.Contains("nvme", StringComparison.OrdinalIgnoreCase) && Ssh.IsConnected)
                                         {
                                             <button class="btn btn-sm" disabled="@(_driveActionBusy == devPath)" @onclick="() => QuickSpinDownAsync(devPath)">Spin Down</button>
@@ -1135,6 +1136,55 @@
     </div>
 }
 
+@* Format Single Blank Drive Modal (ext4 / xfs) *@
+@if (_formatDrive is not null)
+{
+    var fmtDev = string.IsNullOrWhiteSpace(_formatDrive.Path) ? $"/dev/{_formatDrive.Name}" : _formatDrive.Path;
+    <div class="hex-overlay" @onclick="() => _formatDrive = null">
+        <div class="hex-modal" style="max-width:490px;" @onclick:stopPropagation="true">
+            <div style="padding:18px 22px; border-bottom:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center;">
+                <div>
+                    <strong style="font-size:16px;">Format Drive: <span class="mono">@fmtDev</span></strong>
+                    <div style="font-size:12px; color:var(--text-muted);">@_formatDrive.Model • @FormatHelpers.FormatBytes(_formatDrive.Size)</div>
+                </div>
+                <button class="btn btn-sm btn-ghost" @onclick="() => _formatDrive = null">Close</button>
+            </div>
+            <div style="padding:18px 22px; display:flex; flex-direction:column; gap:14px;">
+                <div style="padding:11px 14px; border-radius:10px; background:var(--red-dim); color:#f87171; font-size:12.5px;">
+                    <strong>Destructive Action:</strong> Formatting creates a fresh GPT partition and erases all data on <span class="mono">@fmtDev</span>. Refuse-mounted safety check is enabled.
+                </div>
+                <div class="hex-grid-2">
+                    <div>
+                        <label class="hex-label">Filesystem</label>
+                        <select class="hex-input" @bind="_formatFsType">
+                            <option value="ext4">ext4 (Recommended)</option>
+                            <option value="xfs">XFS (Large media files)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="hex-label">Volume Label</label>
+                        <input class="hex-input mono" @bind="_formatLabel" @bind:event="oninput" placeholder="Drive16TB" />
+                    </div>
+                </div>
+                <label style="display:flex; align-items:center; gap:8px; font-size:13px; color:var(--text-secondary);">
+                    <input type="checkbox" @bind="_formatMountAndPersist" />
+                    Auto-mount at <span class="mono">/mnt/@(_formatLabel)</span> &amp; persist in <span class="mono">/etc/fstab</span>
+                </label>
+                <div>
+                    <label class="hex-label">Type <span class="mono">FORMAT</span> to unlock</label>
+                    <input class="hex-input mono" @bind="_formatConfirmText" @bind:event="oninput" placeholder="FORMAT" />
+                </div>
+            </div>
+            <div style="padding:14px 22px; border-top:1px solid var(--border-subtle); display:flex; justify-content:flex-end; gap:10px; background:var(--bg-surface-2);">
+                <button class="btn" @onclick="() => _formatDrive = null">Cancel</button>
+                <button class="btn btn-danger" disabled="@(_poolBusy || !string.Equals(_formatConfirmText.Trim(), "FORMAT", StringComparison.Ordinal))" @onclick="ConfirmFormatDiskAsync">
+                    @(_poolBusy ? "Formatting..." : $"Format {fmtDev}")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
 @* ZFS Status Output Modal *@
 @if (!string.IsNullOrWhiteSpace(_zfsStatusPoolName))
 {
@@ -1183,6 +1233,12 @@
     private bool _importPersistFstab = true;
     private string? _zfsStatusPoolName;
     private string _zfsStatusText = "";
+
+    private DiskDrive? _formatDrive;
+    private string _formatFsType = "ext4";
+    private string _formatLabel = "DataDrive";
+    private bool _formatMountAndPersist = true;
+    private string _formatConfirmText = "";
 
     private int TotalImportableCount => _poolOverview.ImportablePartitions.Count + _poolOverview.ImportableZfsPools.Count;
 
@@ -1394,6 +1450,31 @@
         _bannerError = !ok;
         _poolBusy = false;
         await LoadAsync();
+    }
+
+    private void OpenFormatDiskModal(DiskDrive d)
+    {
+        _formatDrive = d;
+        _formatFsType = "ext4";
+        _formatLabel = string.IsNullOrWhiteSpace(d.Name) ? "DataDrive" : $"Disk-{d.Name}";
+        _formatMountAndPersist = true;
+        _formatConfirmText = "";
+    }
+
+    private async Task ConfirmFormatDiskAsync()
+    {
+        if (_formatDrive is null) return;
+        _poolBusy = true;
+        var dev = string.IsNullOrWhiteSpace(_formatDrive.Path) ? $"/dev/{_formatDrive.Name}" : _formatDrive.Path;
+        var (ok, msg) = await Pools.FormatSingleDiskAsync(dev, _formatFsType, _formatLabel, _formatMountAndPersist);
+        _bannerMsg = msg;
+        _bannerError = !ok;
+        _poolBusy = false;
+        if (ok)
+        {
+            _formatDrive = null;
+            await LoadAsync();
+        }
     }
 
     private async Task ImportZfsPoolAsync(string poolName)
