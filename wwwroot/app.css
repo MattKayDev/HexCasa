@@ -1018,3 +1018,14 @@ button {
     background: var(--bg-surface-2);
     border: 1px solid var(--border-subtle);
 }
+
+@keyframes hex-pulse-bar {
+    0% { background-position: 0% 50%; }
+    100% { background-position: 200% 50%; }
+}
+
+.hex-bar-indeterminate {
+    background: linear-gradient(90deg, #7c3aed, #c084fc, #38bdf8, #7c3aed);
+    background-size: 200% 100%;
+    animation: hex-pulse-bar 1.8s linear infinite;
+}
