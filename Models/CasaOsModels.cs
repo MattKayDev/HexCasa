@@ -312,6 +312,7 @@ public class MountRequest
     public string Username { get; set; } = string.Empty;
     public string Password { get; set; } = string.Empty;
     public string ExtraOptions { get; set; } = string.Empty;
+    public bool PersistAcrossReboot { get; set; }
 }
 
 public class AppStoreSource
