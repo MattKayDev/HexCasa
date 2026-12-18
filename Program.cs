@@ -13,6 +13,7 @@ builder.Services.AddHttpClient("CasaOs", client =>
 });
 
 builder.Services.AddHttpContextAccessor();
+builder.Services.AddSingleton<AppVersionService>();
 builder.Services.AddSingleton<RemoteAccessService>();
 builder.Services.AddSingleton<HexCasaUserStore>();
 builder.Services.AddScoped<CasaOsSessionState>();
@@ -39,7 +40,7 @@ if (!app.Environment.IsDevelopment())
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
 app.UseAntiforgery();
 
-app.MapGet("/health", () => Results.Ok(new { status = "ok", app = "HexCasa" }));
+app.MapGet("/health", (AppVersionService ver) => Results.Ok(new { status = "ok", app = "HexCasa", version = ver.CurrentVersion }));
 
 app.MapStaticAssets();
 app.MapRazorComponents<App>()

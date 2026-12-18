@@ -2,6 +2,7 @@
 @inject CasaOsSessionState Session
 @inject CasaOsApiClient Api
 @inject RemoteAccessService RemoteAccess
+@inject AppVersionService AppVersion
 @inject NavigationManager Nav
 @implements IDisposable
 
@@ -31,7 +32,7 @@
                     <HexCasaLogo Size="40" />
                     <div class="hex-brand-text">
                         <span class="hex-brand-name">HexCasa</span>
-                        <span class="hex-brand-sub">HexOS Deck • CasaOS</span>
+                        <span class="hex-brand-sub mono">v@(AppVersion.CurrentVersion)</span>
                     </div>
                 </div>
 

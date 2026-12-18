@@ -4,6 +4,7 @@
 @inject RemoteAccessService RemoteAccess
 @inject HexCasaUserStore UserStore
 @inject SshDriveControlService SshBridge
+@inject AppVersionService AppVersion
 @inject NavigationManager Nav
 
 @if (!Session.Permissions.IsAdmin)
@@ -172,6 +173,39 @@
                     </div>
                 </div>
             </div>
+        </div>
+
+        @* HexCasa Version & Self-Update *@
+        <div class="hex-card" style="display:flex; flex-direction:column; gap:14px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+                <div>
+                    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                        <h2 class="hex-card-title">HexCasa Version &amp; Updates</h2>
+                        <span class="badge badge-purple mono">v@(AppVersion.CurrentVersion)</span>
+                        @if (_selfUpdateCheck?.UpdateAvailable == true)
+                        {
+                            <span class="badge badge-amber">v@_selfUpdateCheck.LatestVersion Available</span>
+                        }
+                    </div>
+                    <p class="hex-card-subtitle">Check GitHub Releases or pull the newest <span class="mono">ghcr.io/mattkaydev/hexcasa:latest</span> image onto CasaOS</p>
+                </div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button class="btn" disabled="@_checkingSelfUpdate" @onclick="CheckSelfUpdateAsync">
+                        @(_checkingSelfUpdate ? "Checking..." : "Check GitHub Release")
+                    </button>
+                    <button class="btn btn-primary" disabled="@_pullingSelfUpdate" @onclick="PullLatestHexCasaAsync">
+                        @(_pullingSelfUpdate ? "Updating..." : "Update HexCasa Container")
+                    </button>
+                </div>
+            </div>
+
+            @if (_selfUpdateCheck is not null)
+            {
+                <div style="padding:11px 14px; border-radius:10px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); font-size:12.5px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                    <span>@_selfUpdateCheck.Message</span>
+                    <a class="btn btn-sm" href="@_selfUpdateCheck.ReleaseUrl" target="_blank" rel="noopener noreferrer">View Release ↗</a>
+                </div>
+            }
         </div>
 
         <div class="hex-card">
@@ -595,6 +629,11 @@
     private bool _messageError;
     private string? _confirmPower;
 
+    // HexCasa Version & Self-Update
+    private HexCasaUpdateCheck? _selfUpdateCheck;
+    private bool _checkingSelfUpdate;
+    private bool _pullingSelfUpdate;
+
     // Remote Access state
     private RemoteAccessConfig _remoteCfg = new();
     private TailscaleStatusInfo? _tsStatus;
@@ -809,6 +848,27 @@
         _confirmPower = null;
         var (ok, msg) = await Api.PowerActionAsync(action);
         SetBanner(msg, !ok);
+    }
+
+    private async Task CheckSelfUpdateAsync()
+    {
+        _checkingSelfUpdate = true;
+        StateHasChanged();
+        _selfUpdateCheck = await AppVersion.CheckLatestReleaseAsync();
+        _checkingSelfUpdate = false;
+    }
+
+    private async Task PullLatestHexCasaAsync()
+    {
+        _pullingSelfUpdate = true;
+        StateHasChanged();
+        var containerName = string.IsNullOrWhiteSpace(Session.SelfContainerName) ? "hexcasa" : Session.SelfContainerName;
+        var (ok, msg) = await Api.UpdateAppImageAsync(containerName);
+        _pullingSelfUpdate = false;
+        SetBanner(ok
+            ? $"Triggered image pull for '{containerName}' on CasaOS. Wait ~20 seconds and refresh to load the newest HexCasa build."
+            : $"Could not update '{containerName}' via CasaOS ({msg}). If installed via OS installer, run: docker compose -f /opt/hexcasa/docker-compose.yml pull && docker compose -f /opt/hexcasa/docker-compose.yml up -d",
+            !ok);
     }
 
     private void SetBanner(string msg, bool isError)
