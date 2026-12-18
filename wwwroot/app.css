@@ -418,7 +418,7 @@ button {
 }
 
 /* Mobile Bottom Nav + Responsive */
-.mobile-menu-btn {
+.btn.mobile-menu-btn {
     display: none;
 }
 
@@ -436,7 +436,7 @@ button {
 }
 
 @media (max-width: 780px) {
-    .mobile-menu-btn {
+    .btn.mobile-menu-btn {
         display: inline-flex;
     }
 

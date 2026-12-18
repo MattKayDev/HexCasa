@@ -30,7 +30,7 @@
                             <span class="status-dot" style="width:6px; height:6px;"></span>
                             @(Session.IsDemoMode ? "Demo" : "Direct")
                         </span>
-                        <span class="badge badge-muted mono">CasaOS v@Session.CasaOsVersion</span>
+                        <span class="badge badge-muted mono">CasaOS v@(Session.CasaOsVersion)</span>
                     </div>
                     <div style="font-size:13px; color:var(--text-secondary); margin-top:5px;">
                         <span class="mono">@Session.ServerUrl</span>

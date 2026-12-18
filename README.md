@@ -6,6 +6,24 @@ A **HexOS-inspired Command Deck Web UI** built in **Blazor (.NET 10)** that runs
 
 ---
 
+## Screenshots
+
+### Command Deck (Dashboard)
+![HexCasa Command Deck](docs/screenshots/dashboard.png)
+
+### Apps & App Center
+![HexCasa Apps](docs/screenshots/apps.png)
+
+### Storage, `/mnt/` Mounted Shares & Drive Power Control
+![HexCasa Storage](docs/screenshots/storage.png)
+
+### Host Terminal (SSH) & Mobile View
+| Host Terminal (SSH) | iPhone / Mobile Deck |
+| :---: | :---: |
+| ![HexCasa Terminal](docs/screenshots/terminal.png) | <img src="docs/screenshots/mobile.png" alt="HexCasa Mobile" width="280" /> |
+
+---
+
 ## Features
 - **HexOS Command Deck:** Obsidian & purple dark theme (with Light Mode toggle), live CPU / Memory / Storage / Network circular gauges, customizable widget visibility & ordering, and mobile-first iPhone navigation.
 - **Apps & App Center:** View, start, stop, restart, remove, and inspect live container logs; edit any app with **Visual Settings** or raw **Docker Compose YAML**; install 1-click or customized apps from CasaOS App Stores (or deploy custom Compose stacks).
