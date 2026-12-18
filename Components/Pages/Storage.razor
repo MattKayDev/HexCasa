@@ -1,0 +1,885 @@
+@page "/storage"
+@inject CasaOsSessionState Session
+@inject CasaOsApiClient Api
+@inject SshDriveControlService Ssh
+@inject NavigationManager Nav
+
+<div style="display:flex; flex-direction:column; gap:22px;">
+    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px;">
+        <div>
+            <h1 style="margin:0; font-size:21px; font-weight:700;">Storage &amp; Mounted Shares</h1>
+            <p style="margin:4px 0 0; font-size:13px; color:var(--text-secondary);">Mount SMB/NFS/local shares into <span class="mono">/mnt/</span>, inspect storage capacity &amp; health, and monitor physical drives</p>
+        </div>
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            <button class="btn" @onclick="LoadAsync" disabled="@_loading">@(_loading ? "Scanning..." : "Refresh")</button>
+            <button class="btn btn-primary" @onclick="OpenMountModal">+ Mount Share (/mnt/)</button>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_bannerMsg))
+    {
+        <div style="padding:12px 16px; border-radius:10px; background:@(_bannerError ? "var(--red-dim)" : "var(--green-dim)"); color:@(_bannerError ? "#f87171" : "var(--green)"); font-size:13px; display:flex; justify-content:space-between; align-items:center; gap:10px;">
+            <span>@_bannerMsg</span>
+            <button class="btn btn-sm btn-ghost" @onclick="() => _bannerMsg = null">Dismiss</button>
+        </div>
+    }
+
+    @* Mounted Folders & Shares (/mnt/ + all mounts with capacity & health) *@
+    <div class="hex-card">
+        <div class="hex-card-header" style="flex-wrap:wrap;">
+            <div>
+                <h2 class="hex-card-title">Mounted Folders &amp; Shares</h2>
+                <p class="hex-card-subtitle">Live mount points, available space, and health details (no terminal required)</p>
+            </div>
+            <div class="tabs">
+                <button class="tab-btn @(_mountFilter == "all" ? "active" : "")" @onclick='() => _mountFilter = "all"'>
+                    All Mounts (@_mounts.Count)
+                </button>
+                <button class="tab-btn @(_mountFilter == "mnt" ? "active" : "")" @onclick='() => _mountFilter = "mnt"'>
+                    /mnt/ Only (@_mounts.Count(m => m.IsMntFolder))
+                </button>
+            </div>
+        </div>
+
+        @if (FilteredMounts.Count == 0)
+        {
+            <div style="text-align:center; padding:32px 16px; color:var(--text-secondary);">
+                <div style="font-size:14px; font-weight:600; color:var(--text-primary); margin-bottom:6px;">
+                    @(_mountFilter == "mnt" ? "No shares mounted under /mnt/ yet" : "No mounted folders reported")
+                </div>
+                <div style="font-size:12.5px; margin-bottom:14px;">Mount an SMB/CIFS share, NFS export, or local drive straight into <span class="mono">/mnt/</span>.</div>
+                <button class="btn btn-primary btn-sm" @onclick="OpenMountModal">+ Mount Share (/mnt/)</button>
+            </div>
+        }
+        else
+        {
+            <div class="hex-grid-2">
+                @foreach (var m in FilteredMounts)
+                {
+                    <div style="padding:18px; border-radius:14px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); display:flex; flex-direction:column; gap:12px;">
+                        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
+                            <div style="min-width:0;">
+                                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                                    <strong class="mono" style="font-size:14.5px; word-break:break-all;">@m.MountPoint</strong>
+                                    @if (m.IsMntFolder)
+                                    {
+                                        <span class="badge badge-purple">/mnt</span>
+                                    }
+                                </div>
+                                <div class="mono" style="font-size:11.5px; color:var(--text-muted); margin-top:3px; word-break:break-all;">
+                                    Source: @m.Source
+                                </div>
+                            </div>
+                            <div style="display:flex; gap:6px; flex-shrink:0; flex-wrap:wrap; justify-content:flex-end;">
+                                <span class="badge badge-blue mono">@(string.IsNullOrWhiteSpace(m.FsType) ? "mount" : m.FsType.ToUpperInvariant())</span>
+                                <span class="badge @(m.Health == "Low Space" ? "badge-amber" : "badge-green")">@m.Health</span>
+                                @if (m.Temperature > 0)
+                                {
+                                    <span class="badge badge-muted mono">@($"{m.Temperature}°C")</span>
+                                }
+                            </div>
+                        </div>
+
+                        @if (m.HasCapacityStats)
+                        {
+                            <div>
+                                <div class="hex-bar-track" style="height:9px;">
+                                    <div class="hex-bar-fill @(m.UsedPercent >= 85 ? "danger" : m.UsedPercent >= 70 ? "warn" : "")"
+                                         style="width:@(Math.Clamp(m.UsedPercent, 0, 100).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture))%"></div>
+                                </div>
+                                <div style="display:flex; justify-content:space-between; margin-top:7px; font-size:12px; color:var(--text-secondary); flex-wrap:wrap; gap:6px;" class="mono">
+                                    <span>Used: @FormatHelpers.FormatBytes(m.UsedBytes) (@m.UsedPercent%)</span>
+                                    <span style="color:var(--green);">Free: @FormatHelpers.FormatBytes(m.AvailBytes)</span>
+                                    <span>Total: @FormatHelpers.FormatBytes(m.TotalBytes)</span>
+                                </div>
+                            </div>
+                        }
+                        else if (_measuredSizes.TryGetValue(m.MountPoint, out var measured))
+                        {
+                            <div style="padding:8px 12px; border-radius:9px; background:var(--bg-surface); font-size:12px; color:var(--text-secondary);" class="mono">
+                                Measured folder usage: <strong style="color:var(--text-primary);">@FormatHelpers.FormatBytes(measured)</strong>
+                            </div>
+                        }
+                        else
+                        {
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 12px; border-radius:9px; background:var(--bg-surface); font-size:12px; color:var(--text-muted);">
+                                <span>Live capacity stats not reported by mount table</span>
+                                <button class="btn btn-sm" disabled="@(_measuringPath == m.MountPoint)" @onclick="() => MeasureMountSizeAsync(m.MountPoint)">
+                                    @(_measuringPath == m.MountPoint ? "Measuring..." : "Measure Size")
+                                </button>
+                            </div>
+                        }
+
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding-top:8px; border-top:1px solid var(--border-subtle);">
+                            <a class="btn btn-sm" href="@($"/folders?path={Uri.EscapeDataString(m.MountPoint)}")">Browse Files</a>
+                            @if (m.MountPoint != "/" && m.MountPoint != "/DATA")
+                            {
+                                <button class="btn btn-sm btn-danger" @onclick="() => _confirmUnmount = m">Unmount</button>
+                            }
+                            else
+                            {
+                                <span style="font-size:11.5px; color:var(--text-muted);">System Mount</span>
+                            }
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+
+    @* Storage Pools / Volumes *@
+    <div class="hex-card">
+        <div class="hex-card-header">
+            <div>
+                <h2 class="hex-card-title">Storage Pools &amp; Volumes</h2>
+                <p class="hex-card-subtitle">@_volumes.Count active local volume(s) from CasaOS <span class="mono">/v1/storage</span></p>
+            </div>
+            <button class="btn btn-sm" @onclick="() => _showWizardTbd = true">+ Create Pool <span class="badge-tbd" style="margin-left:4px;">TBD</span></button>
+        </div>
+
+        @if (_volumes.Count == 0)
+        {
+            <div style="padding:16px 0; color:var(--text-secondary); font-size:13.5px;">
+                No local volumes returned by CasaOS <span class="mono">/v1/storage</span>.
+            </div>
+        }
+        else
+        {
+            <div class="hex-grid-2">
+                @foreach (var vol in _volumes)
+                {
+                    <div style="padding:16px; border-radius:13px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); display:flex; flex-direction:column; gap:10px;">
+                        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
+                            <div>
+                                <div style="font-weight:600; font-size:14.5px;">@vol.Name</div>
+                                <div class="mono" style="font-size:11.5px; color:var(--text-muted); margin-top:2px;">@vol.MountPoint • @vol.DriveName</div>
+                            </div>
+                            <div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+                                @if (vol.IsBootPartition)
+                                {
+                                    <span class="badge badge-muted">Boot Partition</span>
+                                }
+                                <span class="badge badge-blue mono">@vol.FsType</span>
+                                <span class="badge badge-green">Healthy</span>
+                            </div>
+                        </div>
+
+                        <div class="hex-bar-track" style="height:9px;">
+                            <div class="hex-bar-fill @(vol.UsedPercent >= 85 ? "danger" : vol.UsedPercent >= 70 ? "warn" : "")"
+                                 style="width:@(Math.Clamp(vol.UsedPercent, 0, 100).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture))%"></div>
+                        </div>
+
+                        <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--text-secondary); flex-wrap:wrap; gap:6px;" class="mono">
+                            <span>Used: @FormatHelpers.FormatBytes(vol.Used) (@vol.UsedPercent%)</span>
+                            <span style="color:var(--green);">Free: @FormatHelpers.FormatBytes(vol.Avail)</span>
+                            <span>Total: @FormatHelpers.FormatBytes(vol.Size)</span>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+
+    @* Physical Disks & Drive Power Control *@
+    <div class="hex-card">
+        <div class="hex-card-header" style="flex-wrap:wrap;">
+            <div>
+                <h2 class="hex-card-title">Physical Drives &amp; Power Control</h2>
+                <p class="hex-card-subtitle">Connected drives, spindown timers, APM noise/power control &amp; wake diagnostics</p>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <label style="display:inline-flex; align-items:center; gap:8px; font-size:12.5px; color:var(--text-secondary); padding:5px 10px; border-radius:9px; background:var(--bg-surface-2); border:1px solid var(--border-subtle);">
+                    <span>USB Auto-Mount</span>
+                    <label class="hex-switch" style="width:36px; height:20px;">
+                        <input type="checkbox" checked="@_usbAutoMount" @onchange="ToggleUsbAutoMountAsync" />
+                        <span class="hex-switch-slider"></span>
+                    </label>
+                </label>
+                @if (Ssh.IsConnected)
+                {
+                    <span class="badge badge-amber">SSH: @Ssh.ConnectedUser@@@Ssh.ConnectedHost</span>
+                    <button class="btn btn-sm" @onclick="CheckAllPowerStatesAsync" disabled="@_checkingPower">
+                        @(_checkingPower ? "Checking..." : "Check Spin States")
+                    </button>
+                    <button class="btn btn-sm btn-danger" @onclick="DisconnectSsh">Disconnect SSH</button>
+                }
+                else
+                {
+                    <button class="btn btn-sm btn-primary" @onclick="OpenSshModal">Enable Drive Control (SSH)</button>
+                }
+            </div>
+        </div>
+
+        @if (Ssh.IsConnected && !Ssh.HdparmInstalled)
+        {
+            <div style="padding:12px 14px; border-radius:10px; background:var(--amber-dim); border:1px solid rgba(245,158,11,0.35); color:var(--amber); font-size:12.5px; margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+                <span><strong>hdparm</strong> is not installed on @Ssh.ConnectedHost yet. Install it to enable spindown &amp; APM control.</span>
+                <button class="btn btn-sm btn-primary" disabled="@_installingHdparm" @onclick="InstallHdparmAsync">
+                    @(_installingHdparm ? "Installing..." : "Install hdparm")
+                </button>
+            </div>
+        }
+
+        @if (_disks.Count == 0)
+        {
+            <div style="padding:18px 0; color:var(--text-secondary); font-size:13.5px;">No physical disks reported.</div>
+        }
+        else
+        {
+            <div style="overflow-x:auto;">
+                <table class="hex-table">
+                    <thead>
+                        <tr>
+                            <th>Device</th>
+                            <th>Model / Vendor</th>
+                            <th>Capacity</th>
+                            <th>Temp</th>
+                            <th>Power State</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var d in _disks)
+                        {
+                            var devPath = string.IsNullOrWhiteSpace(d.Path) ? $"/dev/{d.Name}" : d.Path;
+                            _powerStates.TryGetValue(devPath, out var pwr);
+                            <tr>
+                                <td class="mono" style="font-weight:600;">@devPath</td>
+                                <td>
+                                    <div style="font-weight:500;">@(string.IsNullOrWhiteSpace(d.Model) ? d.Name : d.Model)</div>
+                                    <div style="display:flex; gap:6px; align-items:center; margin-top:2px; flex-wrap:wrap;">
+                                        <span class="badge badge-muted mono" style="font-size:10px;">@d.Tran.ToUpperInvariant()</span>
+                                        <span class="badge badge-green" style="font-size:10px;">@d.Health</span>
+                                        @if (!string.IsNullOrWhiteSpace(d.Serial))
+                                        {
+                                            <span class="mono" style="font-size:11px; color:var(--text-muted);">@d.Serial</span>
+                                        }
+                                    </div>
+                                </td>
+                                <td class="mono">@FormatHelpers.FormatBytes(d.Size)</td>
+                                <td class="mono">@(d.Temperature > 0 ? $"{d.Temperature}°C" : "—")</td>
+                                <td>
+                                    @if (pwr is not null)
+                                    {
+                                        var sleeping = pwr.State.Contains("Standby", StringComparison.OrdinalIgnoreCase) || pwr.State.Contains("Sleep", StringComparison.OrdinalIgnoreCase);
+                                        <span class="badge @(sleeping ? "badge-purple" : "badge-green")">@pwr.State</span>
+                                    }
+                                    else if (devPath.Contains("nvme", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        <span class="badge badge-muted">NVMe SSD</span>
+                                    }
+                                    else
+                                    {
+                                        <span style="font-size:12px; color:var(--text-muted);">@(Ssh.IsConnected ? "Not checked" : "Connect SSH")</span>
+                                    }
+                                </td>
+                                <td>
+                                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                                        <button class="btn btn-sm btn-primary" @onclick="() => OpenDriveControlAsync(d)">Control</button>
+                                        @if (!devPath.Contains("nvme", StringComparison.OrdinalIgnoreCase) && Ssh.IsConnected)
+                                        {
+                                            <button class="btn btn-sm" disabled="@(_driveActionBusy == devPath)" @onclick="() => QuickSpinDownAsync(devPath)">Spin Down</button>
+                                        }
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+
+    @* HexOS Automated Pool Wizard (TBD) *@
+    <div class="tbd-hero">
+        <div>
+            <div style="display:flex; align-items:center; gap:10px; margin-bottom:6px;">
+                <strong style="font-size:15px;">HexOS Automated Pool Expansion &amp; SMART Scrubbing</strong>
+                <span class="badge-tbd">TBD</span>
+            </div>
+            <p style="margin:0; font-size:13px; color:var(--text-secondary); max-width:720px; line-height:1.55;">
+                One-click MergerFS pool creation, automated redundancy recommendations, and scheduled SMART/scrub health checks will be wired to CasaOS <span class="mono">/v2/local_storage/merge</span> in a future milestone.
+            </p>
+        </div>
+        <a class="btn btn-sm" href="@Session.ServerUrl" target="_blank" rel="noopener noreferrer">Manage in CasaOS</a>
+    </div>
+</div>
+
+@* SSH Host Bridge Connection Modal (with OS-Level Security Warning) *@
+@if (_showSshModal)
+{
+    <div class="hex-overlay" @onclick="() => _showSshModal = false">
+        <div class="hex-modal" style="max-width:540px;" @onclick:stopPropagation="true">
+            <div style="padding:18px 22px; border-bottom:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center;">
+                <div>
+                    <strong style="font-size:16px;">Connect SSH Drive Control Bridge</strong>
+                    <div style="font-size:12px; color:var(--text-muted);">Required for <span class="mono">hdparm</span> spindown, APM power &amp; wake diagnostics</div>
+                </div>
+                <button class="btn btn-sm btn-ghost" @onclick="() => _showSshModal = false">Close</button>
+            </div>
+
+            <div style="padding:18px 22px; display:flex; flex-direction:column; gap:14px; overflow-y:auto;">
+                <div style="padding:14px 16px; border-radius:12px; background:var(--red-dim); border:1px solid rgba(239,68,68,0.4); color:#fca5a5; font-size:12.5px; line-height:1.55;">
+                    <div style="font-weight:700; color:#f87171; margin-bottom:6px; font-size:13px;">
+                        ⚠ Warning: OS-Level Credentials &amp; Hardware Control
+                    </div>
+                    <ul style="margin:0; padding-left:18px; display:flex; flex-direction:column; gap:4px;">
+                        <li>You are entering <strong>Linux OS-level SSH credentials</strong> with <span class="mono">sudo</span> access to your CasaOS host.</li>
+                        <li>Credentials are held <strong>only in server memory</strong> for this active session and are <strong>never saved</strong> to browser storage or disk.</li>
+                        <li>Modifying HDD spindown/APM settings changes physical drive behavior — overly aggressive timers (e.g. 5 min on active drives) can increase head load/unload wear.</li>
+                    </ul>
+                </div>
+
+                @if (!string.IsNullOrWhiteSpace(_sshFeedback))
+                {
+                    <div style="padding:10px 14px; border-radius:10px; background:@(_sshFeedbackError ? "var(--red-dim)" : "var(--green-dim)"); color:@(_sshFeedbackError ? "#f87171" : "var(--green)"); font-size:12.5px;">
+                        @_sshFeedback
+                    </div>
+                }
+
+                <div class="hex-grid-2">
+                    <div>
+                        <label class="hex-label">Host IP</label>
+                        <input class="hex-input mono" @bind="_sshHost" placeholder="192.168.0.102" />
+                    </div>
+                    <div>
+                        <label class="hex-label">SSH Port</label>
+                        <input class="hex-input mono" type="number" @bind="_sshPort" />
+                    </div>
+                </div>
+
+                <div class="hex-grid-2">
+                    <div>
+                        <label class="hex-label">Linux Username (with sudo)</label>
+                        <input class="hex-input" @bind="_sshUser" placeholder="e.g. root or ubuntu" autocomplete="off" />
+                    </div>
+                    <div>
+                        <label class="hex-label">SSH / Sudo Password</label>
+                        <input class="hex-input" type="password" @bind="_sshPass" placeholder="••••••••" autocomplete="off" />
+                    </div>
+                </div>
+
+                <label style="display:flex; align-items:flex-start; gap:10px; font-size:12.5px; color:var(--text-secondary); cursor:pointer; padding:10px 12px; border-radius:10px; background:var(--bg-surface-2); border:1px solid var(--border-subtle);">
+                    <input type="checkbox" @bind="_sshRiskAccepted" style="margin-top:2px;" />
+                    <span>I understand I am providing OS-level SSH credentials for hardware drive control and accept the potential risks.</span>
+                </label>
+            </div>
+
+            <div style="padding:14px 22px; border-top:1px solid var(--border-subtle); display:flex; justify-content:flex-end; gap:10px; background:var(--bg-surface-2);">
+                <button class="btn" @onclick="() => _showSshModal = false">Cancel</button>
+                <button class="btn btn-primary" disabled="@(!_sshRiskAccepted || _sshConnecting)" @onclick="ConnectSshAsync">
+                    @(_sshConnecting ? "Connecting..." : "Connect SSH Bridge")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@* Drive Power & Acoustics Control Modal *@
+@if (_controlDrive is not null)
+{
+    var devPath = string.IsNullOrWhiteSpace(_controlDrive.Path) ? $"/dev/{_controlDrive.Name}" : _controlDrive.Path;
+    var isNvme = devPath.Contains("nvme", StringComparison.OrdinalIgnoreCase);
+    _powerStates.TryGetValue(devPath, out var curPower);
+    <div class="hex-overlay" @onclick="() => _controlDrive = null">
+        <div class="hex-modal" style="max-width:640px;" @onclick:stopPropagation="true">
+            <div style="padding:18px 22px; border-bottom:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center; gap:10px;">
+                <div>
+                    <strong style="font-size:16px;">Drive Control — @(string.IsNullOrWhiteSpace(_controlDrive.Model) ? _controlDrive.Name : _controlDrive.Model)</strong>
+                    <div class="mono" style="font-size:11.5px; color:var(--text-muted);">@devPath • @FormatHelpers.FormatBytes(_controlDrive.Size)</div>
+                </div>
+                <button class="btn btn-sm btn-ghost" @onclick="() => _controlDrive = null">Close</button>
+            </div>
+
+            <div style="padding:18px 22px; overflow-y:auto; display:flex; flex-direction:column; gap:16px;">
+                @if (!string.IsNullOrWhiteSpace(_driveModalMsg))
+                {
+                    <div style="padding:10px 14px; border-radius:10px; background:@(_driveModalError ? "var(--red-dim)" : "var(--green-dim)"); color:@(_driveModalError ? "#f87171" : "var(--green)"); font-size:12.5px;">
+                        @_driveModalMsg
+                    </div>
+                }
+
+                @if (!Ssh.IsConnected)
+                {
+                    <div style="padding:14px 16px; border-radius:12px; background:var(--amber-dim); border:1px solid rgba(245,158,11,0.3); font-size:13px; display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+                        <span>Connect the <strong>SSH Drive Bridge</strong> to control spindown timers, APM power/noise levels, and inspect what is waking this drive.</span>
+                        <button class="btn btn-sm btn-primary" @onclick="() => { _controlDrive = null; OpenSshModal(); }">Connect SSH</button>
+                    </div>
+                }
+                else if (isNvme)
+                {
+                    <div style="padding:14px; border-radius:12px; background:var(--bg-surface-2); font-size:13px; color:var(--text-secondary);">
+                        This is an <strong>NVMe SSD</strong> — it has no spinning platters and manages low-power states automatically via APST.
+                    </div>
+                }
+                else
+                {
+                    @* Power State + Immediate Spindown *@
+                    <div style="padding:14px 16px; border-radius:12px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                        <div>
+                            <div style="font-size:12px; color:var(--text-muted);">Current Power State (non-waking check)</div>
+                            <div style="font-size:15px; font-weight:600; margin-top:2px;">@(curPower?.State ?? "Click Check State")</div>
+                        </div>
+                        <div style="display:flex; gap:8px;">
+                            <button class="btn btn-sm" disabled="@_driveModalBusy" @onclick="() => CheckSinglePowerAsync(devPath)">Check State</button>
+                            <button class="btn btn-sm btn-primary" disabled="@_driveModalBusy" @onclick="() => ModalSpinDownAsync(devPath)">Spin Down Now</button>
+                        </div>
+                    </div>
+
+                    @* Spindown Idle Timer *@
+                    <div style="padding:14px 16px; border-radius:12px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); display:flex; flex-direction:column; gap:10px;">
+                        <div>
+                            <strong style="font-size:13.5px;">Auto-Spindown Idle Timer (<span class="mono">hdparm -S</span>)</strong>
+                            <div style="font-size:12px; color:var(--text-secondary);">Automatically spin down platters after inactivity. Recommended: <strong>15–30 min</strong> for 16 TB NAS HDDs.</div>
+                        </div>
+                        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                            <select class="hex-input" style="flex:1; min-width:180px;" @bind="_selectedSpindownCode">
+                                <option value="0">Disabled (Never spin down)</option>
+                                <option value="60">5 minutes (-S 60)</option>
+                                <option value="120">10 minutes (-S 120)</option>
+                                <option value="180">15 minutes (-S 180) — Recommended</option>
+                                <option value="241">30 minutes (-S 241) — Recommended</option>
+                                <option value="242">1 hour (-S 242)</option>
+                                <option value="244">2 hours (-S 244)</option>
+                            </select>
+                            <button class="btn btn-primary" disabled="@_driveModalBusy" @onclick="() => ApplySpindownAsync(devPath)">Apply Timer</button>
+                        </div>
+                    </div>
+
+                    @* APM Power / Acoustic Level *@
+                    <div style="padding:14px 16px; border-radius:12px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); display:flex; flex-direction:column; gap:10px;">
+                        <div>
+                            <strong style="font-size:13.5px;">APM Power &amp; Noise Level (<span class="mono">hdparm -B</span>)</strong>
+                            <div style="font-size:12px; color:var(--text-secondary);">Values <strong>1–127</strong> allow spindown &amp; quieter idle; <strong>128–254</strong> keep platters spinning.</div>
+                        </div>
+                        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                            <select class="hex-input" style="flex:1; min-width:180px;" @bind="_selectedApmLevel">
+                                <option value="127">127 — Quiet &amp; Allow Spindown (Recommended)</option>
+                                <option value="64">64 — Aggressive Power Saving</option>
+                                <option value="192">192 — Balanced (No Spindown)</option>
+                                <option value="254">254 — Maximum Performance</option>
+                            </select>
+                            <button class="btn btn-primary" disabled="@_driveModalBusy" @onclick="() => ApplyApmAsync(devPath)">Apply APM</button>
+                        </div>
+                    </div>
+
+                    @* What's Keeping This Drive Awake? *@
+                    <div style="padding:14px 16px; border-radius:12px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); display:flex; flex-direction:column; gap:10px;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                            <div>
+                                <strong style="font-size:13.5px;">Why Is This Drive Spinning?</strong>
+                                <div style="font-size:12px; color:var(--text-secondary);">Checks <span class="mono">ext4lazyinit</span>, active processes on mountpoints, and non-waking SMART</div>
+                            </div>
+                            <button class="btn btn-sm" disabled="@_driveModalBusy" @onclick="() => RunWakeDiagnosticAsync(_controlDrive)">Run Diagnostic</button>
+                        </div>
+                        @if (_wakeReport is not null)
+                        {
+                            <pre class="hex-code-block" style="max-height:220px;">@_wakeReport.RawDiagnostics</pre>
+                        }
+                    </div>
+                }
+
+                @* Native CasaOS Safe Unmount *@
+                <div style="display:flex; justify-content:space-between; align-items:center; padding-top:8px; border-top:1px solid var(--border-subtle);">
+                    <span style="font-size:12px; color:var(--text-muted);">Safe unmount via CasaOS <span class="mono">DELETE /v1/disks</span></span>
+                    <button class="btn btn-sm btn-danger" disabled="@_driveModalBusy" @onclick="() => UnmountPhysicalDiskAsync(devPath)">Safe Unmount Disk</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@* Mount Share into /mnt/ Modal *@
+@if (_showMountModal)
+{
+    <div class="hex-overlay" @onclick="() => _showMountModal = false">
+        <div class="hex-modal" style="max-width:540px;" @onclick:stopPropagation="true">
+            <div style="padding:18px 22px; border-bottom:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center;">
+                <div>
+                    <strong style="font-size:16px;">Mount Share into /mnt/</strong>
+                    <div style="font-size:12px; color:var(--text-muted);">Creates the folder &amp; mounts via CasaOS <span class="mono">/v2/local_storage/mount</span></div>
+                </div>
+                <button class="btn btn-sm btn-ghost" @onclick="() => _showMountModal = false">Close</button>
+            </div>
+
+            <div style="padding:18px 22px; display:flex; flex-direction:column; gap:14px; overflow-y:auto;">
+                <div>
+                    <label class="hex-label">Share / Filesystem Type</label>
+                    <select class="hex-input" @bind="_mountForm.MountType">
+                        <option value="cifs">SMB / CIFS Network Share (Windows / NAS)</option>
+                        <option value="nfs">NFS Network Export (Linux / TrueNAS)</option>
+                        <option value="ext4">Local Partition (ext4)</option>
+                        <option value="ntfs">Local Partition (ntfs)</option>
+                        <option value="btrfs">Local Partition (btrfs)</option>
+                    </select>
+                </div>
+
+                <div>
+                    <label class="hex-label">Mount Folder Name (mounted at <span class="mono">/mnt/@(string.IsNullOrWhiteSpace(_mountForm.MountName) ? "name" : _mountForm.MountName.Trim().Trim('/'))</span>)</label>
+                    <input class="hex-input mono" @bind="_mountForm.MountName" placeholder="e.g. NAS-Media" />
+                </div>
+
+                <div>
+                    <label class="hex-label">
+                        @(_mountForm.MountType == "cifs" ? "SMB Share Source (//IP/ShareName)" :
+                          _mountForm.MountType == "nfs" ? "NFS Export Source (IP:/export/path)" :
+                          "Device Path (/dev/sdb1)")
+                    </label>
+                    <input class="hex-input mono" @bind="_mountForm.Source"
+                           placeholder="@(_mountForm.MountType == "cifs" ? "//192.168.0.50/Media" : _mountForm.MountType == "nfs" ? "192.168.0.50:/export/media" : "/dev/sdb1")" />
+                </div>
+
+                @if (_mountForm.MountType == "cifs")
+                {
+                    <div class="hex-grid-2">
+                        <div>
+                            <label class="hex-label">SMB Username (blank = Guest)</label>
+                            <input class="hex-input" @bind="_mountForm.Username" placeholder="username" />
+                        </div>
+                        <div>
+                            <label class="hex-label">SMB Password</label>
+                            <input class="hex-input" type="password" @bind="_mountForm.Password" placeholder="••••••••" />
+                        </div>
+                    </div>
+                }
+
+                <div>
+                    <label class="hex-label">Extra Mount Options (optional)</label>
+                    <input class="hex-input mono" @bind="_mountForm.ExtraOptions" placeholder="e.g. uid=1000,gid=1000" />
+                </div>
+            </div>
+
+            <div style="padding:14px 22px; border-top:1px solid var(--border-subtle); display:flex; justify-content:flex-end; gap:10px; background:var(--bg-surface-2);">
+                <button class="btn" @onclick="() => _showMountModal = false">Cancel</button>
+                <button class="btn btn-primary" disabled="@_mounting" @onclick="SubmitMountAsync">
+                    @(_mounting ? "Mounting..." : "Mount to /mnt/")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@* Unmount Confirmation Modal *@
+@if (_confirmUnmount is not null)
+{
+    <div class="hex-overlay" @onclick="() => _confirmUnmount = null">
+        <div class="hex-modal" style="max-width:440px;" @onclick:stopPropagation="true">
+            <div style="padding:22px 24px;">
+                <h3 style="margin:0 0 8px; font-size:16px;">Unmount @_confirmUnmount.MountPoint?</h3>
+                <p style="margin:0 0 18px; font-size:13px; color:var(--text-secondary); line-height:1.5;">
+                    This will unmount <span class="mono">@_confirmUnmount.Source</span> from <span class="mono">@_confirmUnmount.MountPoint</span>. Make sure no running containers are actively writing to it.
+                </p>
+                <div style="display:flex; justify-content:flex-end; gap:10px;">
+                    <button class="btn" @onclick="() => _confirmUnmount = null">Cancel</button>
+                    <button class="btn btn-danger" @onclick="ConfirmUnmountAsync">Unmount</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_showWizardTbd)
+{
+    <div class="hex-overlay" @onclick="() => _showWizardTbd = false">
+        <div class="hex-modal" style="max-width:480px;" @onclick:stopPropagation="true">
+            <div style="padding:22px 24px;">
+                <div style="display:flex; align-items:center; gap:10px; margin-bottom:10px;">
+                    <h3 style="margin:0; font-size:16px;">Create Storage Pool</h3>
+                    <span class="badge-tbd">TBD</span>
+                </div>
+                <p style="margin:0 0 18px; font-size:13px; color:var(--text-secondary); line-height:1.55;">
+                    The HexOS-style guided pool creation wizard (MergerFS / formatting unallocated disks) is planned as a TBD module. For now, you can format or merge new drives safely in CasaOS Expert Mode.
+                </p>
+                <div style="display:flex; justify-content:flex-end; gap:10px;">
+                    <a class="btn" href="@Session.ServerUrl" target="_blank" rel="noopener noreferrer">Open CasaOS</a>
+                    <button class="btn btn-primary" @onclick="() => _showWizardTbd = false">Got It</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private List<MountEntry> _mounts = new();
+    private List<StorageVolume> _volumes = new();
+    private List<DiskDrive> _disks = new();
+    private string _mountFilter = "all";
+    private bool _loading;
+    private bool _showWizardTbd;
+
+    private bool _showMountModal;
+    private MountRequest _mountForm = new();
+    private bool _mounting;
+    private MountEntry? _confirmUnmount;
+
+    private string? _bannerMsg;
+    private bool _bannerError;
+
+    private readonly Dictionary<string, ulong> _measuredSizes = new(StringComparer.OrdinalIgnoreCase);
+    private string? _measuringPath;
+
+    // USB Auto-Mount + SSH Drive Control state
+    private bool _usbAutoMount;
+    private bool _showSshModal;
+    private string _sshHost = "192.168.0.102";
+    private int _sshPort = 22;
+    private string _sshUser = "";
+    private string _sshPass = "";
+    private bool _sshRiskAccepted;
+    private bool _sshConnecting;
+    private string? _sshFeedback;
+    private bool _sshFeedbackError;
+    private bool _installingHdparm;
+    private bool _checkingPower;
+    private string? _driveActionBusy;
+    private readonly Dictionary<string, DrivePowerStatus> _powerStates = new(StringComparer.OrdinalIgnoreCase);
+
+    private DiskDrive? _controlDrive;
+    private int _selectedSpindownCode = 180;
+    private int _selectedApmLevel = 127;
+    private bool _driveModalBusy;
+    private string? _driveModalMsg;
+    private bool _driveModalError;
+    private DriveWakeReport? _wakeReport;
+
+    private List<MountEntry> FilteredMounts => _mountFilter == "mnt"
+        ? _mounts.Where(m => m.IsMntFolder).ToList()
+        : _mounts;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Session.IsAuthenticated) return;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        StateHasChanged();
+        var mTask = Api.GetMountsWithStorageAsync();
+        var vTask = Api.GetStorageVolumesAsync();
+        var dTask = Api.GetDisksAsync();
+        var usbTask = Api.GetUsbAutoMountAsync();
+        await Task.WhenAll(mTask, vTask, dTask, usbTask);
+        _mounts = mTask.Result;
+        _volumes = vTask.Result;
+        _disks = dTask.Result;
+        _usbAutoMount = usbTask.Result;
+        _loading = false;
+    }
+
+    private void OpenMountModal()
+    {
+        _mountForm = new MountRequest { MountType = "cifs" };
+        _showMountModal = true;
+    }
+
+    private async Task SubmitMountAsync()
+    {
+        _mounting = true;
+        StateHasChanged();
+        var (ok, msg) = await Api.MountShareAsync(_mountForm);
+        _mounting = false;
+        _bannerMsg = msg;
+        _bannerError = !ok;
+        if (ok)
+        {
+            _showMountModal = false;
+            await LoadAsync();
+        }
+    }
+
+    private async Task ConfirmUnmountAsync()
+    {
+        if (_confirmUnmount is null) return;
+        var mp = _confirmUnmount.MountPoint;
+        _confirmUnmount = null;
+        var (ok, msg) = await Api.UnmountShareAsync(mp);
+        _bannerMsg = msg;
+        _bannerError = !ok;
+        if (ok) await LoadAsync();
+    }
+
+    private async Task MeasureMountSizeAsync(string mountPoint)
+    {
+        _measuringPath = mountPoint;
+        StateHasChanged();
+        var bytes = await Api.GetFolderSizeAsync(mountPoint);
+        _measuredSizes[mountPoint] = bytes;
+        _measuringPath = null;
+    }
+
+    private async Task ToggleUsbAutoMountAsync(ChangeEventArgs e)
+    {
+        var enabled = (bool)(e.Value ?? false);
+        var (ok, msg) = await Api.SetUsbAutoMountAsync(enabled);
+        if (ok) _usbAutoMount = enabled;
+        _bannerMsg = msg;
+        _bannerError = !ok;
+    }
+
+    private void OpenSshModal()
+    {
+        _sshHost = Uri.TryCreate(Session.ServerUrl, UriKind.Absolute, out var u) ? u.Host : "192.168.0.102";
+        _sshFeedback = null;
+        _sshFeedbackError = false;
+        _sshRiskAccepted = false;
+        _showSshModal = true;
+    }
+
+    private async Task ConnectSshAsync()
+    {
+        _sshConnecting = true;
+        _sshFeedback = null;
+        StateHasChanged();
+
+        var (ok, msg) = await Ssh.ConnectAsync(_sshHost, _sshPort, _sshUser, _sshPass);
+        _sshConnecting = false;
+        _sshPass = ""; // Clear local input field immediately after handoff
+        _sshFeedback = msg;
+        _sshFeedbackError = !ok;
+
+        if (ok)
+        {
+            _bannerMsg = msg;
+            _bannerError = false;
+            _showSshModal = false;
+            if (Ssh.HdparmInstalled) await CheckAllPowerStatesAsync();
+        }
+    }
+
+    private void DisconnectSsh()
+    {
+        Ssh.Disconnect();
+        _powerStates.Clear();
+        _bannerMsg = "SSH Drive Bridge disconnected and credentials cleared from memory.";
+        _bannerError = false;
+    }
+
+    private async Task InstallHdparmAsync()
+    {
+        _installingHdparm = true;
+        StateHasChanged();
+        var (ok, msg) = await Ssh.InstallHdparmAsync();
+        _installingHdparm = false;
+        _bannerMsg = msg;
+        _bannerError = !ok;
+    }
+
+    private async Task CheckAllPowerStatesAsync()
+    {
+        if (!Ssh.IsConnected) return;
+        _checkingPower = true;
+        StateHasChanged();
+        foreach (var d in _disks)
+        {
+            var path = string.IsNullOrWhiteSpace(d.Path) ? $"/dev/{d.Name}" : d.Path;
+            _powerStates[path] = await Ssh.CheckPowerStateAsync(path);
+        }
+        _checkingPower = false;
+    }
+
+    private async Task QuickSpinDownAsync(string devPath)
+    {
+        _driveActionBusy = devPath;
+        StateHasChanged();
+        var (ok, msg) = await Ssh.SpinDownNowAsync(devPath);
+        _bannerMsg = msg;
+        _bannerError = !ok;
+        if (ok) _powerStates[devPath] = await Ssh.CheckPowerStateAsync(devPath);
+        _driveActionBusy = null;
+    }
+
+    private async Task OpenDriveControlAsync(DiskDrive drive)
+    {
+        _controlDrive = drive;
+        _driveModalMsg = null;
+        _driveModalError = false;
+        _wakeReport = null;
+        if (Ssh.IsConnected)
+        {
+            var devPath = string.IsNullOrWhiteSpace(drive.Path) ? $"/dev/{drive.Name}" : drive.Path;
+            if (!_powerStates.ContainsKey(devPath))
+                await CheckSinglePowerAsync(devPath);
+        }
+    }
+
+    private async Task CheckSinglePowerAsync(string devPath)
+    {
+        _driveModalBusy = true;
+        StateHasChanged();
+        _powerStates[devPath] = await Ssh.CheckPowerStateAsync(devPath);
+        _driveModalBusy = false;
+    }
+
+    private async Task ModalSpinDownAsync(string devPath)
+    {
+        _driveModalBusy = true;
+        StateHasChanged();
+        var (ok, msg) = await Ssh.SpinDownNowAsync(devPath);
+        _driveModalMsg = msg;
+        _driveModalError = !ok;
+        if (ok) _powerStates[devPath] = await Ssh.CheckPowerStateAsync(devPath);
+        _driveModalBusy = false;
+    }
+
+    private async Task ApplySpindownAsync(string devPath)
+    {
+        _driveModalBusy = true;
+        StateHasChanged();
+        var label = _selectedSpindownCode switch
+        {
+            0 => "Disabled",
+            60 => "5 min",
+            120 => "10 min",
+            180 => "15 min",
+            241 => "30 min",
+            242 => "1 hour",
+            244 => "2 hours",
+            _ => $"code {_selectedSpindownCode}"
+        };
+        var (ok, msg) = await Ssh.SetSpindownTimerAsync(devPath, _selectedSpindownCode, label);
+        _driveModalMsg = msg;
+        _driveModalError = !ok;
+        _driveModalBusy = false;
+    }
+
+    private async Task ApplyApmAsync(string devPath)
+    {
+        _driveModalBusy = true;
+        StateHasChanged();
+        var label = _selectedApmLevel switch
+        {
+            127 => "Quiet & Allow Spindown",
+            64 => "Aggressive Power Save",
+            192 => "Balanced",
+            254 => "Max Performance",
+            _ => $"APM {_selectedApmLevel}"
+        };
+        var (ok, msg) = await Ssh.SetApmLevelAsync(devPath, _selectedApmLevel, label);
+        _driveModalMsg = msg;
+        _driveModalError = !ok;
+        _driveModalBusy = false;
+    }
+
+    private async Task RunWakeDiagnosticAsync(DiskDrive drive)
+    {
+        _driveModalBusy = true;
+        StateHasChanged();
+        var devPath = string.IsNullOrWhiteSpace(drive.Path) ? $"/dev/{drive.Name}" : drive.Path;
+        var mp = drive.Children.FirstOrDefault(c => !string.IsNullOrWhiteSpace(c.MountPoint))?.MountPoint;
+        _wakeReport = await Ssh.InspectDriveActivityAsync(devPath, mp);
+        _driveModalBusy = false;
+    }
+
+    private async Task UnmountPhysicalDiskAsync(string devPath)
+    {
+        _driveModalBusy = true;
+        StateHasChanged();
+        var (ok, msg) = await Api.UnmountDiskAsync(devPath);
+        _driveModalMsg = msg;
+        _driveModalError = !ok;
+        _driveModalBusy = false;
+        if (ok) await LoadAsync();
+    }
+}

@@ -1,0 +1,647 @@
+﻿@page "/"
+@inject CasaOsSessionState Session
+@inject CasaOsApiClient Api
+@inject NavigationManager Nav
+@implements IDisposable
+
+@{
+    var prefs = Session.DashboardPrefs;
+    var visibleKpiCount = (prefs.ShowCpuKpi ? 1 : 0) + (prefs.ShowMemoryKpi ? 1 : 0) + (prefs.ShowStorageKpi ? 1 : 0) + (prefs.ShowNetworkKpi ? 1 : 0);
+}
+
+<div style="display:flex; flex-direction:column; gap:22px;">
+    @* HexOS Hero Server Banner (or compact bar if hidden) *@
+    @if (prefs.ShowServerBanner)
+    {
+        <div class="hex-hero-card" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:18px;">
+            <div style="display:flex; align-items:center; gap:16px;">
+                <div class="hex-logo-badge" style="width:54px; height:54px; border-radius:16px;">
+                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                        <polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"></polygon>
+                        <circle cx="12" cy="12" r="3"></circle>
+                    </svg>
+                </div>
+                <div>
+                    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                        <h1 style="margin:0; font-size:22px; font-weight:700; letter-spacing:-0.025em;">
+                            @(string.IsNullOrWhiteSpace(_hw.Hostname) ? "CasaOS Server" : _hw.Hostname)
+                        </h1>
+                        <span class="badge badge-direct">
+                            <span class="status-dot" style="width:6px; height:6px;"></span>
+                            @(Session.IsDemoMode ? "Demo" : "Direct")
+                        </span>
+                        <span class="badge badge-muted mono">CasaOS v@Session.CasaOsVersion</span>
+                    </div>
+                    <div style="font-size:13px; color:var(--text-secondary); margin-top:5px;">
+                        <span class="mono">@Session.ServerUrl</span>
+                        @if (!string.IsNullOrWhiteSpace(_hw.Os))
+                        {
+                            <span> • @_hw.Os</span>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(_hw.Arch))
+                        {
+                            <span> (@_hw.Arch)</span>
+                        }
+                    </div>
+                </div>
+            </div>
+
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <button class="btn" @onclick="() => _customizeOpen = true">Customize</button>
+                <button class="btn" @onclick="RefreshAllAsync" disabled="@_refreshing">
+                    @(_refreshing ? "Refreshing..." : "Refresh")
+                </button>
+                <a class="btn btn-primary" href="/apps">+ Add App</a>
+            </div>
+        </div>
+    }
+    else
+    {
+        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+            <span style="font-size:13px; color:var(--text-secondary);">
+                <strong style="color:var(--text-primary);">@(string.IsNullOrWhiteSpace(_hw.Hostname) ? "CasaOS Server" : _hw.Hostname)</strong>
+                <span class="mono" style="margin-left:8px;">@Session.ServerUrl</span>
+            </span>
+            <div style="display:flex; gap:8px;">
+                <button class="btn btn-sm" @onclick="() => _customizeOpen = true">Customize Deck</button>
+                <button class="btn btn-sm" @onclick="RefreshAllAsync" disabled="@_refreshing">Refresh</button>
+                <a class="btn btn-sm btn-primary" href="/apps">+ Add App</a>
+            </div>
+        </div>
+    }
+
+    @* Render Ordered Dashboard Sections *@
+    @foreach (var sectionKey in prefs.SectionOrder)
+    {
+        @if (sectionKey == "health" && prefs.ShowHealthStrip && visibleKpiCount > 0)
+        {
+            <div class="@(visibleKpiCount == 1 ? "" : visibleKpiCount == 2 ? "hex-grid-2" : visibleKpiCount == 3 ? "hex-grid-3" : "hex-grid-4")">
+                @if (prefs.ShowCpuKpi)
+                {
+                    <div class="hex-card" style="display:flex; align-items:center; gap:16px;">
+                        <div class="hex-ring-wrap">
+                            <svg class="hex-ring-svg" viewBox="0 0 82 82">
+                                <circle class="hex-ring-track" cx="41" cy="41" r="34"></circle>
+                                <circle class="hex-ring-progress @(RingClass(_util.Cpu.Percent))"
+                                        cx="41" cy="41" r="34"
+                                        stroke-dasharray="213.63"
+                                        stroke-dashoffset="@RingOffset(_util.Cpu.Percent)"></circle>
+                            </svg>
+                            <span class="hex-ring-label">@($"{_util.Cpu.Percent:0}%")</span>
+                        </div>
+                        <div style="min-width:0;">
+                            <div class="kpi-label">CPU Usage</div>
+                            <div style="font-weight:600; font-size:14px; margin-top:3px;">@(_util.Cpu.Cores > 0 ? $"{_util.Cpu.Cores} Cores" : "Host CPU")</div>
+                            <div class="kpi-sub">
+                                @(_util.Cpu.Temperature > 0 ? $"{_util.Cpu.Temperature:0.#}°C" : "Healthy")
+                            </div>
+                        </div>
+                    </div>
+                }
+
+                @if (prefs.ShowMemoryKpi)
+                {
+                    <div class="hex-card" style="display:flex; align-items:center; gap:16px;">
+                        <div class="hex-ring-wrap">
+                            <svg class="hex-ring-svg" viewBox="0 0 82 82">
+                                <circle class="hex-ring-track" cx="41" cy="41" r="34"></circle>
+                                <circle class="hex-ring-progress @(RingClass(_util.Mem.UsedPercent))"
+                                        cx="41" cy="41" r="34"
+                                        stroke-dasharray="213.63"
+                                        stroke-dashoffset="@RingOffset(_util.Mem.UsedPercent)"></circle>
+                            </svg>
+                            <span class="hex-ring-label">@($"{_util.Mem.UsedPercent:0}%")</span>
+                        </div>
+                        <div style="min-width:0;">
+                            <div class="kpi-label">Memory</div>
+                            <div style="font-weight:600; font-size:14px; margin-top:3px;" class="mono">@FormatHelpers.FormatBytes(_util.Mem.Used)</div>
+                            <div class="kpi-sub">of @FormatHelpers.FormatBytes(_util.Mem.Total)</div>
+                        </div>
+                    </div>
+                }
+
+                @if (prefs.ShowStorageKpi)
+                {
+                    <div class="hex-card" style="display:flex; align-items:center; gap:16px;">
+                        <div class="hex-ring-wrap">
+                            <svg class="hex-ring-svg" viewBox="0 0 82 82">
+                                <circle class="hex-ring-track" cx="41" cy="41" r="34"></circle>
+                                <circle class="hex-ring-progress @(RingClass(TotalStoragePercent))"
+                                        cx="41" cy="41" r="34"
+                                        stroke-dasharray="213.63"
+                                        stroke-dashoffset="@RingOffset(TotalStoragePercent)"></circle>
+                            </svg>
+                            <span class="hex-ring-label">@($"{TotalStoragePercent:0}%")</span>
+                        </div>
+                        <div style="min-width:0;">
+                            <div class="kpi-label">Storage</div>
+                            <div style="font-weight:600; font-size:14px; margin-top:3px;" class="mono">@FormatHelpers.FormatBytes(TotalStorageUsed)</div>
+                            <div class="kpi-sub">of @FormatHelpers.FormatBytes(TotalStorageSize)</div>
+                        </div>
+                    </div>
+                }
+
+                @if (prefs.ShowNetworkKpi)
+                {
+                    <div class="hex-card" style="display:flex; flex-direction:column; justify-content:center;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                            <span class="kpi-label">Network</span>
+                            <span class="badge badge-purple mono">@(PrimaryNet?.Name ?? "eth0")</span>
+                        </div>
+                        <div style="font-size:18px; font-weight:700;" class="mono">↓ @FormatHelpers.FormatRate(TotalDownBps)</div>
+                        <div class="kpi-sub" style="margin-top:4px;">↑ @FormatHelpers.FormatRate(TotalUpBps)</div>
+                        <div style="margin-top:8px; font-size:11px; color:var(--text-muted);" class="mono">Live • @_util.UpdatedAt.ToString("HH:mm:ss")</div>
+                    </div>
+                }
+            </div>
+        }
+        else if (sectionKey == "storage_and_modules" && (prefs.ShowStoragePools || prefs.ShowDeckModules))
+        {
+            <div class="@(prefs.ShowStoragePools && prefs.ShowDeckModules ? "hex-grid-2" : "")">
+                @if (prefs.ShowStoragePools)
+                {
+                    <div class="hex-card">
+                        <div class="hex-card-header">
+                            <div>
+                                <h2 class="hex-card-title">Storage Pools</h2>
+                                <p class="hex-card-subtitle">Healthy capacity across mounted CasaOS volumes</p>
+                            </div>
+                            <a class="btn btn-sm" href="/storage">Manage →</a>
+                        </div>
+
+                        @if (PrimaryVolumes.Count == 0 && _util.SysDisk.Total > 0)
+                        {
+                            <div style="padding:14px; border-radius:12px; background:var(--bg-surface-2); border:1px solid var(--border-subtle);">
+                                <div style="display:flex; justify-content:space-between; margin-bottom:8px;">
+                                    <strong>System Storage (/)</strong>
+                                    <span class="mono" style="font-size:12.5px;">@FormatHelpers.FormatBytes(_util.SysDisk.Used) / @FormatHelpers.FormatBytes(_util.SysDisk.Total)</span>
+                                </div>
+                                <div class="hex-bar-track">
+                                    <div class="hex-bar-fill" style="width:@(ClampPct(_util.SysDisk.UsedPercent))%"></div>
+                                </div>
+                            </div>
+                        }
+                        else if (PrimaryVolumes.Count == 0)
+                        {
+                            <div style="color:var(--text-muted); font-size:13px; padding:16px 0;">No storage pools reported yet.</div>
+                        }
+                        else
+                        {
+                            <div style="display:flex; flex-direction:column; gap:12px;">
+                                @foreach (var vol in PrimaryVolumes.Take(4))
+                                {
+                                    <div style="padding:14px 16px; border-radius:13px; background:var(--bg-surface-2); border:1px solid var(--border-subtle);">
+                                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:8px;">
+                                            <div>
+                                                <strong style="font-size:13.5px;">@vol.Name</strong>
+                                                <span class="mono" style="font-size:11.5px; color:var(--text-muted); margin-left:8px;">@vol.MountPoint • @vol.FsType</span>
+                                            </div>
+                                            <span class="badge badge-green">Healthy</span>
+                                        </div>
+                                        <div class="hex-bar-track">
+                                            <div class="hex-bar-fill @(BarClass(vol.UsedPercent))" style="width:@(ClampPct(vol.UsedPercent))%"></div>
+                                        </div>
+                                        <div style="display:flex; justify-content:space-between; margin-top:6px; font-size:12px; color:var(--text-secondary);" class="mono">
+                                            <span>@FormatHelpers.FormatBytes(vol.Used) used (@vol.UsedPercent%)</span>
+                                            <span>@FormatHelpers.FormatBytes(vol.Avail) free</span>
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+
+                @if (prefs.ShowDeckModules)
+                {
+                    <div class="hex-card">
+                        <div class="hex-card-header">
+                            <div>
+                                <h2 class="hex-card-title">Deck Modules</h2>
+                                <p class="hex-card-subtitle">Quick access across your server features</p>
+                            </div>
+                            <a class="btn btn-sm" href="/settings">Settings</a>
+                        </div>
+
+                        <div style="display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px;">
+                            <a href="/apps" class="hex-card-interactive" style="padding:15px; border-radius:13px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); display:flex; flex-direction:column; gap:5px;">
+                                <div style="display:flex; justify-content:space-between; align-items:center;">
+                                    <strong style="font-size:13.5px;">Apps</strong>
+                                    <span class="badge badge-purple">@_apps.Count(a => a.IsRunning)/@_apps.Count</span>
+                                </div>
+                                <span style="font-size:12px; color:var(--text-secondary);">Install, edit &amp; control apps</span>
+                            </a>
+
+                            <a href="/folders" class="hex-card-interactive" style="padding:15px; border-radius:13px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); display:flex; flex-direction:column; gap:5px;">
+                                <div style="display:flex; justify-content:space-between; align-items:center;">
+                                    <strong style="font-size:13.5px;">Folders</strong>
+                                    <span class="badge badge-green">SMB</span>
+                                </div>
+                                <span style="font-size:12px; color:var(--text-secondary);">Network shares &amp; files</span>
+                            </a>
+
+                            <a href="/vms" class="hex-card-interactive" style="padding:15px; border-radius:13px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); display:flex; flex-direction:column; gap:5px;">
+                                <div style="display:flex; justify-content:space-between; align-items:center;">
+                                    <strong style="font-size:13.5px;">VMs</strong>
+                                    <span class="badge-tbd">TBD</span>
+                                </div>
+                                <span style="font-size:12px; color:var(--text-secondary);">Virtual machines</span>
+                            </a>
+
+                            <a href="/backups" class="hex-card-interactive" style="padding:15px; border-radius:13px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); display:flex; flex-direction:column; gap:5px;">
+                                <div style="display:flex; justify-content:space-between; align-items:center;">
+                                    <strong style="font-size:13.5px;">Buddy Backup</strong>
+                                    <span class="badge-tbd">TBD</span>
+                                </div>
+                                <span style="font-size:12px; color:var(--text-secondary);">Off-site peer sync</span>
+                            </a>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+        else if (sectionKey == "apps" && prefs.ShowInstalledApps)
+        {
+            <div class="hex-card">
+                <div class="hex-card-header">
+                    <div>
+                        <h2 class="hex-card-title">Apps</h2>
+                        <p class="hex-card-subtitle">@_apps.Count(a => a.IsRunning) running • @_apps.Count installed</p>
+                    </div>
+                    <a class="btn btn-sm" href="/apps">Manage All →</a>
+                </div>
+
+                @if (_apps.Count == 0)
+                {
+                    <div style="text-align:center; padding:32px 16px; color:var(--text-secondary);">
+                        <div style="font-size:14px; margin-bottom:10px;">No installed apps found on this CasaOS server.</div>
+                        <a class="btn btn-primary" href="/apps">Browse App Center</a>
+                    </div>
+                }
+                else
+                {
+                    var appsToShow = prefs.MaxDashboardApps <= 0 ? _apps : _apps.Take(prefs.MaxDashboardApps).ToList();
+                    <div class="hex-grid-3">
+                        @foreach (var app in appsToShow)
+                        {
+                            var launchUrl = app.GetLaunchUrl(Session.ServerUrl);
+                            <div class="app-card">
+                                <div style="display:flex; align-items:center; justify-content:space-between; gap:12px;">
+                                    <div style="display:flex; align-items:center; gap:12px; min-width:0;">
+                                        <div class="app-icon-box">
+                                            @if (!string.IsNullOrWhiteSpace(app.Icon))
+                                            {
+                                                <img src="@app.Icon" alt="@app.Title" />
+                                            }
+                                            else
+                                            {
+                                                <span style="font-weight:700; color:var(--accent-bright);">@app.Title[..1].ToUpperInvariant()</span>
+                                            }
+                                        </div>
+                                        <div style="min-width:0;">
+                                            <div style="font-weight:600; font-size:14.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">@app.Title</div>
+                                            <div style="display:flex; align-items:center; gap:6px; margin-top:3px;">
+                                                <span class="status-dot @(app.IsRunning ? "" : "muted")" style="width:7px; height:7px;"></span>
+                                                <span style="font-size:12px; color:var(--text-secondary);">@(app.IsRunning ? "Running" : app.Status)</span>
+                                                @if (!string.IsNullOrWhiteSpace(app.Port))
+                                                {
+                                                    <span class="mono" style="font-size:11px; color:var(--text-muted);">:@app.Port</span>
+                                                }
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:8px; border-top:1px solid var(--border-subtle);">
+                                    <div style="display:flex; gap:6px;">
+                                        @if (!string.IsNullOrWhiteSpace(launchUrl) && app.IsRunning)
+                                        {
+                                            <a class="btn btn-sm btn-primary" href="@launchUrl" target="_blank" rel="noopener noreferrer">Open</a>
+                                        }
+                                        else
+                                        {
+                                            <button class="btn btn-sm" disabled>Open</button>
+                                        }
+                                        <a class="btn btn-sm" href="@($"/apps?edit={Uri.EscapeDataString(app.Name)}")">Edit</a>
+                                    </div>
+
+                                    <div style="display:flex; gap:6px;">
+                                        @if (app.IsRunning)
+                                        {
+                                            <button class="btn btn-sm" disabled="@(_busyApp == app.Name)" @onclick='() => AppActionAsync(app.Name, "restart")'>Restart</button>
+                                            <button class="btn btn-sm btn-danger" disabled="@(_busyApp == app.Name)" @onclick='() => AppActionAsync(app.Name, "stop")'>Stop</button>
+                                        }
+                                        else
+                                        {
+                                            <button class="btn btn-sm btn-primary" disabled="@(_busyApp == app.Name)" @onclick='() => AppActionAsync(app.Name, "start")'>Start</button>
+                                        }
+                                    </div>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        }
+    }
+
+    @if (!prefs.ShowHealthStrip && !prefs.ShowStoragePools && !prefs.ShowDeckModules && !prefs.ShowInstalledApps)
+    {
+        <div class="hex-card" style="text-align:center; padding:44px 20px;">
+            <div style="font-size:15px; font-weight:600; margin-bottom:6px;">All dashboard widgets are hidden</div>
+            <div style="font-size:13px; color:var(--text-secondary); margin-bottom:16px;">Open Customize Deck to turn widgets back on.</div>
+            <button class="btn btn-primary" @onclick="() => _customizeOpen = true">Customize Deck</button>
+        </div>
+    }
+</div>
+
+@* Customize Dashboard Slide-Over Drawer *@
+@if (_customizeOpen)
+{
+    <div class="hex-drawer-overlay" @onclick="() => _customizeOpen = false">
+        <div class="hex-drawer" @onclick:stopPropagation="true">
+            <div style="padding:18px 20px; border-bottom:1px solid var(--border-subtle); display:flex; align-items:center; justify-content:space-between;">
+                <div>
+                    <strong style="font-size:15.5px;">Customize Command Deck</strong>
+                    <div style="font-size:12px; color:var(--text-muted);">Choose what appears on your dashboard</div>
+                </div>
+                <button class="btn btn-sm btn-ghost" @onclick="() => _customizeOpen = false">Done</button>
+            </div>
+
+            <div style="flex:1; overflow-y:auto; padding:18px 20px; display:flex; flex-direction:column; gap:18px;">
+                @* Sections Visibility *@
+                <div>
+                    <div style="font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:0.07em; color:var(--text-muted); margin-bottom:10px;">
+                        Dashboard Widgets
+                    </div>
+                    <div style="display:flex; flex-direction:column; gap:8px;">
+                        <div class="hex-pref-row">
+                            <div>
+                                <div style="font-size:13.5px; font-weight:500;">Server Identity Banner</div>
+                                <div style="font-size:11.5px; color:var(--text-muted);">Hostname, Direct badge &amp; CasaOS version</div>
+                            </div>
+                            <label class="hex-switch">
+                                <input type="checkbox" checked="@prefs.ShowServerBanner" @onchange="e => UpdatePrefAsync(p => p.ShowServerBanner = (bool)(e.Value ?? false))" />
+                                <span class="hex-switch-slider"></span>
+                            </label>
+                        </div>
+
+                        <div class="hex-pref-row">
+                            <div>
+                                <div style="font-size:13.5px; font-weight:500;">Health Strip (KPI Gauges)</div>
+                                <div style="font-size:11.5px; color:var(--text-muted);">Live CPU, RAM, Storage &amp; Network cards</div>
+                            </div>
+                            <label class="hex-switch">
+                                <input type="checkbox" checked="@prefs.ShowHealthStrip" @onchange="e => UpdatePrefAsync(p => p.ShowHealthStrip = (bool)(e.Value ?? false))" />
+                                <span class="hex-switch-slider"></span>
+                            </label>
+                        </div>
+
+                        <div class="hex-pref-row">
+                            <div>
+                                <div style="font-size:13.5px; font-weight:500;">Storage Pools</div>
+                                <div style="font-size:11.5px; color:var(--text-muted);">Mounted volumes &amp; free space bars</div>
+                            </div>
+                            <label class="hex-switch">
+                                <input type="checkbox" checked="@prefs.ShowStoragePools" @onchange="e => UpdatePrefAsync(p => p.ShowStoragePools = (bool)(e.Value ?? false))" />
+                                <span class="hex-switch-slider"></span>
+                            </label>
+                        </div>
+
+                        <div class="hex-pref-row">
+                            <div>
+                                <div style="font-size:13.5px; font-weight:500;">Deck Modules</div>
+                                <div style="font-size:11.5px; color:var(--text-muted);">Shortcuts for Apps, Folders, VMs &amp; Backups</div>
+                            </div>
+                            <label class="hex-switch">
+                                <input type="checkbox" checked="@prefs.ShowDeckModules" @onchange="e => UpdatePrefAsync(p => p.ShowDeckModules = (bool)(e.Value ?? false))" />
+                                <span class="hex-switch-slider"></span>
+                            </label>
+                        </div>
+
+                        <div class="hex-pref-row">
+                            <div>
+                                <div style="font-size:13.5px; font-weight:500;">Installed Apps Grid</div>
+                                <div style="font-size:11.5px; color:var(--text-muted);">Quick-launch &amp; control containers</div>
+                            </div>
+                            <label class="hex-switch">
+                                <input type="checkbox" checked="@prefs.ShowInstalledApps" @onchange="e => UpdatePrefAsync(p => p.ShowInstalledApps = (bool)(e.Value ?? false))" />
+                                <span class="hex-switch-slider"></span>
+                            </label>
+                        </div>
+                    </div>
+                </div>
+
+                @* Individual KPI Toggles *@
+                @if (prefs.ShowHealthStrip)
+                {
+                    <div>
+                        <div style="font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:0.07em; color:var(--text-muted); margin-bottom:10px;">
+                            Health Strip Gauges
+                        </div>
+                        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                            <div class="hex-pref-row" style="padding:9px 12px;">
+                                <span style="font-size:13px;">CPU</span>
+                                <label class="hex-switch">
+                                    <input type="checkbox" checked="@prefs.ShowCpuKpi" @onchange="e => UpdatePrefAsync(p => p.ShowCpuKpi = (bool)(e.Value ?? false))" />
+                                    <span class="hex-switch-slider"></span>
+                                </label>
+                            </div>
+                            <div class="hex-pref-row" style="padding:9px 12px;">
+                                <span style="font-size:13px;">Memory</span>
+                                <label class="hex-switch">
+                                    <input type="checkbox" checked="@prefs.ShowMemoryKpi" @onchange="e => UpdatePrefAsync(p => p.ShowMemoryKpi = (bool)(e.Value ?? false))" />
+                                    <span class="hex-switch-slider"></span>
+                                </label>
+                            </div>
+                            <div class="hex-pref-row" style="padding:9px 12px;">
+                                <span style="font-size:13px;">Storage</span>
+                                <label class="hex-switch">
+                                    <input type="checkbox" checked="@prefs.ShowStorageKpi" @onchange="e => UpdatePrefAsync(p => p.ShowStorageKpi = (bool)(e.Value ?? false))" />
+                                    <span class="hex-switch-slider"></span>
+                                </label>
+                            </div>
+                            <div class="hex-pref-row" style="padding:9px 12px;">
+                                <span style="font-size:13px;">Network</span>
+                                <label class="hex-switch">
+                                    <input type="checkbox" checked="@prefs.ShowNetworkKpi" @onchange="e => UpdatePrefAsync(p => p.ShowNetworkKpi = (bool)(e.Value ?? false))" />
+                                    <span class="hex-switch-slider"></span>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                }
+
+                @* Section Order *@
+                <div>
+                    <div style="font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:0.07em; color:var(--text-muted); margin-bottom:10px;">
+                        Section Order
+                    </div>
+                    <div style="display:flex; flex-direction:column; gap:8px;">
+                        @for (int i = 0; i < prefs.SectionOrder.Count; i++)
+                        {
+                            var idx = i;
+                            var key = prefs.SectionOrder[idx];
+                            <div class="hex-pref-row" style="padding:9px 12px;">
+                                <span style="font-size:13px; font-weight:500;">@SectionDisplayName(key)</span>
+                                <div style="display:flex; gap:6px;">
+                                    <button class="btn btn-sm" disabled="@(idx == 0)" @onclick="() => MoveSectionAsync(idx, -1)">↑</button>
+                                    <button class="btn btn-sm" disabled="@(idx == prefs.SectionOrder.Count - 1)" @onclick="() => MoveSectionAsync(idx, 1)">↓</button>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                </div>
+
+                @* Apps Count *@
+                @if (prefs.ShowInstalledApps)
+                {
+                    <div class="hex-pref-row">
+                        <span style="font-size:13px; font-weight:500;">Apps Shown on Deck</span>
+                        <select class="hex-input" style="width:100px; padding:6px 10px;" value="@prefs.MaxDashboardApps" @onchange="OnMaxAppsChanged">
+                            <option value="3">3</option>
+                            <option value="6">6</option>
+                            <option value="9">9</option>
+                            <option value="0">All</option>
+                        </select>
+                    </div>
+                }
+            </div>
+
+            <div style="padding:14px 20px; border-top:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center;">
+                <button class="btn btn-sm btn-ghost" @onclick="ResetPrefsAsync">Reset Default</button>
+                <button class="btn btn-primary btn-sm" @onclick="() => _customizeOpen = false">Done</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private SystemUtilization _util = new();
+    private HardwareInfo _hw = new();
+    private List<InstalledApp> _apps = new();
+    private List<StorageVolume> _volumes = new();
+    private bool _refreshing;
+    private string? _busyApp;
+    private bool _customizeOpen;
+    private CancellationTokenSource? _cts;
+
+    private List<StorageVolume> PrimaryVolumes =>
+        _volumes.Any(v => !v.IsBootPartition)
+            ? _volumes.Where(v => !v.IsBootPartition).ToList()
+            : _volumes;
+
+    private ulong TotalStorageSize => PrimaryVolumes.Count > 0 ? PrimaryVolumes.Aggregate(0UL, (a, v) => a + v.Size) : _util.SysDisk.Total;
+    private ulong TotalStorageUsed => PrimaryVolumes.Count > 0 ? PrimaryVolumes.Aggregate(0UL, (a, v) => a + v.Used) : _util.SysDisk.Used;
+    private double TotalStoragePercent => TotalStorageSize > 0 ? Math.Round((double)TotalStorageUsed / TotalStorageSize * 100, 1) : _util.SysDisk.UsedPercent;
+
+    private NetworkStat? PrimaryNet => _util.Net.FirstOrDefault(n => n.State == "up") ?? _util.Net.FirstOrDefault();
+    private double TotalDownBps => _util.Net.Sum(n => n.SpeedDownBps);
+    private double TotalUpBps => _util.Net.Sum(n => n.SpeedUpBps);
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Session.IsAuthenticated) return;
+        await RefreshAllAsync();
+
+        _cts = new CancellationTokenSource();
+        _ = PollLoopAsync(_cts.Token);
+    }
+
+    private async Task PollLoopAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(Math.Max(2, Session.PollingIntervalSeconds)));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct))
+            {
+                if (!Session.IsAuthenticated) break;
+                _util = await Api.GetUtilizationAsync();
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private async Task RefreshAllAsync()
+    {
+        _refreshing = true;
+        StateHasChanged();
+
+        var utilTask = Api.GetUtilizationAsync();
+        var hwTask = Api.GetHardwareInfoAsync();
+        var appsTask = Api.GetInstalledAppsAsync();
+        var volTask = Api.GetStorageVolumesAsync();
+
+        await Task.WhenAll(utilTask, hwTask, appsTask, volTask);
+
+        _util = utilTask.Result;
+        _hw = hwTask.Result;
+        _apps = appsTask.Result.Where(a => !Session.ShouldHideApp(a)).ToList();
+        _volumes = volTask.Result;
+        _refreshing = false;
+    }
+
+    private async Task AppActionAsync(string name, string action)
+    {
+        _busyApp = name;
+        StateHasChanged();
+        await Api.SetAppStatusAsync(name, action);
+        _apps = await Api.GetInstalledAppsAsync();
+        _busyApp = null;
+    }
+
+    private async Task UpdatePrefAsync(Action<DashboardLayoutPrefs> mutate)
+    {
+        mutate(Session.DashboardPrefs);
+        await Session.SaveDashboardPrefsAsync(Session.DashboardPrefs);
+    }
+
+    private async Task MoveSectionAsync(int index, int delta)
+    {
+        var order = Session.DashboardPrefs.SectionOrder;
+        var target = index + delta;
+        if (target < 0 || target >= order.Count) return;
+        (order[index], order[target]) = (order[target], order[index]);
+        await Session.SaveDashboardPrefsAsync(Session.DashboardPrefs);
+    }
+
+    private async Task OnMaxAppsChanged(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var count))
+        {
+            Session.DashboardPrefs.MaxDashboardApps = count;
+            await Session.SaveDashboardPrefsAsync(Session.DashboardPrefs);
+        }
+    }
+
+    private async Task ResetPrefsAsync()
+    {
+        await Session.ResetDashboardPrefsAsync();
+    }
+
+    private static string SectionDisplayName(string key) => key switch
+    {
+        "health" => "Health Strip (KPI Gauges)",
+        "storage_and_modules" => "Storage Pools & Deck Modules",
+        "apps" => "Installed Apps Grid",
+        _ => key
+    };
+
+    private static string BarClass(double pct) => pct >= 85 ? "danger" : pct >= 70 ? "warn" : "";
+    private static string RingClass(double pct) => pct >= 85 ? "danger" : pct >= 70 ? "warn" : "";
+    private static string ClampPct(double pct) => Math.Clamp(pct, 0, 100).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+    private static string RingOffset(double pct)
+    {
+        const double circumference = 213.63;
+        var clamped = Math.Clamp(pct, 0, 100);
+        var offset = circumference * (1.0 - clamped / 100.0);
+        return offset.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    public void Dispose()
+    {
+        _cts?.Cancel();
+        _cts?.Dispose();
+    }
+}

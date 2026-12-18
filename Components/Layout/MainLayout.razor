@@ -1,0 +1,421 @@
+﻿@inherits LayoutComponentBase
+@inject CasaOsSessionState Session
+@inject CasaOsApiClient Api
+@inject NavigationManager Nav
+@implements IDisposable
+
+<div class="@(Session.IsDarkMode ? "theme-dark" : "theme-light")">
+    @if (!_ready)
+    {
+        <div class="login-backdrop">
+            <div style="text-align:center; color:var(--text-secondary);">
+                <div class="hex-logo-badge" style="margin:0 auto 14px; width:48px; height:48px;">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                        <polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"></polygon>
+                    </svg>
+                </div>
+                <div style="font-size:14px;">Connecting to HexCasa Deck...</div>
+            </div>
+        </div>
+    }
+    else if (!Session.IsAuthenticated)
+    {
+        @Body
+    }
+    else
+    {
+        <div class="hex-shell">
+            @if (_mobileNavOpen)
+            {
+                <div class="mobile-sidebar-backdrop" @onclick="() => _mobileNavOpen = false"></div>
+            }
+            <aside class="hex-sidebar @(_mobileNavOpen ? "open" : "")">
+                <div class="hex-brand">
+                    <div class="hex-logo-badge">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+                            <polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"></polygon>
+                            <circle cx="12" cy="12" r="3"></circle>
+                        </svg>
+                    </div>
+                    <div class="hex-brand-text">
+                        <span class="hex-brand-name">HexCasa</span>
+                        <span class="hex-brand-sub">HexOS Deck • CasaOS</span>
+                    </div>
+                </div>
+
+                <div class="hex-server-pill">
+                    <div class="hex-server-pill-left">
+                        <span class="status-dot @(Session.IsDemoMode ? "amber" : "")"></span>
+                        <div style="min-width:0;">
+                            <div class="hex-server-name">@(Session.IsDemoMode ? "Demo Server" : "CasaOS Node")</div>
+                            <div class="hex-server-ip">@DisplayHost(Session.ServerUrl)</div>
+                        </div>
+                    </div>
+                    <span class="badge @(Session.IsDemoMode ? "badge-amber" : "badge-teal")">
+                        @(Session.IsDemoMode ? "DEMO" : $"v{Session.CasaOsVersion}")
+                    </span>
+                </div>
+
+                <nav class="hex-nav">
+                    <div class="hex-nav-section">Command Deck</div>
+                    <NavLink class="hex-nav-item" href="" Match="NavLinkMatch.All">
+                        <span class="hex-nav-item-left">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
+                                <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
+                                <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
+                                <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
+                            </svg>
+                            Dashboard
+                        </span>
+                    </NavLink>
+
+                    <NavLink class="hex-nav-item" href="storage">
+                        <span class="hex-nav-item-left">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
+                                <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path>
+                                <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
+                            </svg>
+                            Storage
+                        </span>
+                    </NavLink>
+
+                    <NavLink class="hex-nav-item" href="folders">
+                        <span class="hex-nav-item-left">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+                            </svg>
+                            Folders &amp; Shares
+                        </span>
+                    </NavLink>
+
+                    <NavLink class="hex-nav-item" href="apps">
+                        <span class="hex-nav-item-left">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+                                <polyline points="2 17 12 22 22 17"></polyline>
+                                <polyline points="2 12 12 17 22 12"></polyline>
+                            </svg>
+                            Apps
+                        </span>
+                    </NavLink>
+
+                    <div class="hex-nav-section">HexOS Modules</div>
+                    <NavLink class="hex-nav-item" href="vms">
+                        <span class="hex-nav-item-left">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <rect x="2" y="3" width="20" height="14" rx="2"></rect>
+                                <line x1="8" y1="21" x2="16" y2="21"></line>
+                                <line x1="12" y1="17" x2="12" y2="21"></line>
+                            </svg>
+                            Virtual Machines
+                        </span>
+                        <span class="badge-tbd">TBD</span>
+                    </NavLink>
+
+                    <NavLink class="hex-nav-item" href="backups">
+                        <span class="hex-nav-item-left">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+                                <circle cx="9" cy="7" r="4"></circle>
+                                <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+                                <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+                            </svg>
+                            Buddy Backup
+                        </span>
+                        <span class="badge-tbd">TBD</span>
+                    </NavLink>
+
+                    <div class="hex-nav-section">System</div>
+                    <NavLink class="hex-nav-item" href="terminal">
+                        <span class="hex-nav-item-left">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <polyline points="4 17 10 11 4 5"></polyline>
+                                <line x1="12" y1="19" x2="20" y2="19"></line>
+                            </svg>
+                            Terminal
+                        </span>
+                        <span class="badge badge-muted" style="font-size:10px;">SSH</span>
+                    </NavLink>
+
+                    <NavLink class="hex-nav-item" href="settings">
+                        <span class="hex-nav-item-left">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <circle cx="12" cy="12" r="3"></circle>
+                                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                            </svg>
+                            Settings
+                        </span>
+                    </NavLink>
+                </nav>
+
+                <div class="hex-sidebar-footer">
+                    <a class="btn" href="@Session.ServerUrl" target="_blank" rel="noopener noreferrer" style="width:100%; justify-content:space-between;">
+                        <span>Open CasaOS</span>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                            <polyline points="15 3 21 3 21 9"></polyline>
+                            <line x1="10" y1="14" x2="21" y2="3"></line>
+                        </svg>
+                    </a>
+                </div>
+            </aside>
+
+            <div class="hex-main">
+                <header class="hex-topbar">
+                    <div class="hex-topbar-left">
+                        <button class="btn btn-icon mobile-menu-btn" title="Menu" @onclick="() => _mobileNavOpen = !_mobileNavOpen">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <line x1="3" y1="6" x2="21" y2="6"></line>
+                                <line x1="3" y1="12" x2="21" y2="12"></line>
+                                <line x1="3" y1="18" x2="21" y2="18"></line>
+                            </svg>
+                        </button>
+                        <span style="font-size:15px; font-weight:600; letter-spacing:-0.01em; color:var(--text-primary);">@GetPageTitle()</span>
+                        @if (Session.IsDemoMode)
+                        {
+                            <span class="badge badge-amber hide-mobile">Demo Preview</span>
+                        }
+                        else
+                        {
+                            <span class="badge badge-direct hide-mobile">
+                                <span class="status-dot" style="width:6px; height:6px;"></span>
+                                Direct • @DisplayHost(Session.ServerUrl)
+                            </span>
+                        }
+                    </div>
+                    <div class="hex-topbar-right">
+                        <button class="btn btn-icon" title="Notifications & System Logs" @onclick="OpenDrawerAsync">
+                            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+                                <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+                            </svg>
+                            @if (Session.UnreadNotifications > 0)
+                            {
+                                <span class="notif-badge"></span>
+                            }
+                        </button>
+
+                        <button class="btn btn-icon" title="Toggle Dark/Light Theme" @onclick="Session.ToggleThemeAsync">
+                            @if (Session.IsDarkMode)
+                            {
+                                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <circle cx="12" cy="12" r="5"></circle>
+                                    <line x1="12" y1="1" x2="12" y2="3"></line>
+                                    <line x1="12" y1="21" x2="12" y2="23"></line>
+                                    <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+                                    <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+                                    <line x1="1" y1="12" x2="3" y2="12"></line>
+                                    <line x1="21" y1="12" x2="23" y2="12"></line>
+                                    <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+                                    <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+                                </svg>
+                            }
+                            else
+                            {
+                                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                                </svg>
+                            }
+                        </button>
+
+                        <div class="btn btn-sm hide-mobile" style="cursor:default; gap:8px;">
+                            <span style="width:22px; height:22px; border-radius:50%; background:var(--accent-dim); color:var(--accent); display:inline-flex; align-items:center; justify-content:center; font-weight:700; font-size:11px;">
+                                @(string.IsNullOrEmpty(Session.Username) ? "U" : Session.Username[0].ToString().ToUpperInvariant())
+                            </span>
+                            <span>@(string.IsNullOrEmpty(Session.Username) ? "User" : Session.Username)</span>
+                        </div>
+
+                        <button class="btn btn-sm btn-ghost" @onclick="SignOutAsync">
+                            @(Session.IsDemoMode ? "Sign In" : "Sign Out")
+                        </button>
+                    </div>
+                </header>
+
+                <main class="hex-content">
+                    @Body
+                </main>
+
+                <nav class="hex-mobile-bottom-nav">
+                    <NavLink class="hex-mobile-tab" href="" Match="NavLinkMatch.All">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
+                            <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
+                            <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
+                            <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
+                        </svg>
+                        <span>Deck</span>
+                    </NavLink>
+                    <NavLink class="hex-mobile-tab" href="storage">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
+                            <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path>
+                            <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
+                        </svg>
+                        <span>Storage</span>
+                    </NavLink>
+                    <NavLink class="hex-mobile-tab" href="apps">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+                            <polyline points="2 17 12 22 22 17"></polyline>
+                            <polyline points="2 12 12 17 22 12"></polyline>
+                        </svg>
+                        <span>Apps</span>
+                    </NavLink>
+                    <NavLink class="hex-mobile-tab" href="folders">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+                        </svg>
+                        <span>Folders</span>
+                    </NavLink>
+                    <NavLink class="hex-mobile-tab" href="settings">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <circle cx="12" cy="12" r="3"></circle>
+                            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                        </svg>
+                        <span>Settings</span>
+                    </NavLink>
+                </nav>
+            </div>
+        </div>
+
+        @if (_drawerOpen)
+        {
+            <div class="hex-drawer-overlay" @onclick="() => _drawerOpen = false">
+                <div class="hex-drawer" @onclick:stopPropagation="true">
+                    <div style="padding:18px 20px; border-bottom:1px solid var(--border-subtle); display:flex; align-items:center; justify-content:space-between;">
+                        <div class="tabs">
+                            <button class="tab-btn @(_drawerTab == "activity" ? "active" : "")" @onclick='() => _drawerTab = "activity"'>Activity</button>
+                            <button class="tab-btn @(_drawerTab == "logs" ? "active" : "")" @onclick="LoadLogsTabAsync">System Logs</button>
+                        </div>
+                        <button class="btn btn-sm btn-ghost" @onclick="() => _drawerOpen = false">Close</button>
+                    </div>
+
+                    <div style="flex:1; overflow-y:auto; padding:16px 20px;">
+                        @if (_drawerTab == "activity")
+                        {
+                            @if (Session.Notifications.Count == 0)
+                            {
+                                <div style="text-align:center; color:var(--text-muted); padding:40px 10px; font-size:13px;">
+                                    No recent activity yet.
+                                </div>
+                            }
+                            else
+                            {
+                                <div style="display:flex; justify-content:flex-end; margin-bottom:10px;">
+                                    <button class="btn btn-sm btn-ghost" @onclick="Session.ClearNotifications">Clear All</button>
+                                </div>
+                                <div style="display:flex; flex-direction:column; gap:10px;">
+                                    @foreach (var n in Session.Notifications)
+                                    {
+                                        <div style="padding:12px 14px; border-radius:10px; background:var(--bg-surface); border:1px solid var(--border-subtle);">
+                                            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                                                <strong style="font-size:13px;">@n.Title</strong>
+                                                <span style="font-size:11px; color:var(--text-muted);" class="mono">@n.Timestamp.ToString("HH:mm:ss")</span>
+                                            </div>
+                                            <div style="font-size:12.5px; color:var(--text-secondary); margin-top:4px;">@n.Message</div>
+                                        </div>
+                                    }
+                                </div>
+                            }
+                        }
+                        else
+                        {
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                                <span style="font-size:12px; color:var(--text-secondary);">CasaOS System Log Output</span>
+                                <button class="btn btn-sm" @onclick="LoadLogsTabAsync">Refresh</button>
+                            </div>
+                            <pre class="hex-code-block">@(_loadingLogs ? "Loading logs..." : _sysLogs)</pre>
+                        }
+                    </div>
+                </div>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    private bool _ready;
+    private bool _drawerOpen;
+    private bool _mobileNavOpen;
+    private string _drawerTab = "activity";
+    private string _sysLogs = "";
+    private bool _loadingLogs;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Session.OnChange += HandleStateChanged;
+        Nav.LocationChanged += HandleLocationChanged;
+        await Session.HydrateAsync();
+        _ready = true;
+
+        var rel = Nav.ToBaseRelativePath(Nav.Uri).Trim('/');
+        if (!Session.IsAuthenticated && !rel.Equals("login", StringComparison.OrdinalIgnoreCase))
+        {
+            Nav.NavigateTo("/login");
+        }
+    }
+
+    private void HandleStateChanged() => InvokeAsync(StateHasChanged);
+
+    private void HandleLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        _mobileNavOpen = false;
+        var rel = Nav.ToBaseRelativePath(e.Location).Trim('/');
+        if (_ready && !Session.IsAuthenticated && !rel.Equals("login", StringComparison.OrdinalIgnoreCase))
+        {
+            Nav.NavigateTo("/login");
+        }
+        InvokeAsync(StateHasChanged);
+    }
+
+    private async Task OpenDrawerAsync()
+    {
+        _drawerOpen = true;
+        Session.MarkAllNotificationsRead();
+        if (_drawerTab == "logs" && string.IsNullOrEmpty(_sysLogs))
+            await LoadLogsTabAsync();
+    }
+
+    private async Task LoadLogsTabAsync()
+    {
+        _drawerTab = "logs";
+        _loadingLogs = true;
+        StateHasChanged();
+        _sysLogs = await Api.GetSystemLogsAsync();
+        _loadingLogs = false;
+    }
+
+    private async Task SignOutAsync()
+    {
+        await Session.SignOutAsync();
+        Nav.NavigateTo("/login");
+    }
+
+    private string GetPageTitle()
+    {
+        var path = Nav.ToBaseRelativePath(Nav.Uri).Split('?')[0].Trim('/').ToLowerInvariant();
+        return path switch
+        {
+            "" => "Command Deck",
+            "storage" => "Storage & Drives",
+            "folders" => "Folders & Network Shares",
+            "apps" => "Apps & App Center",
+            "vms" => "Virtual Machines",
+            "backups" => "Buddy Backup",
+            "terminal" => "Host Terminal (SSH)",
+            "settings" => "System Settings",
+            _ => "HexCasa"
+        };
+    }
+
+    private static string DisplayHost(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.Authority : url;
+
+    public void Dispose()
+    {
+        Session.OnChange -= HandleStateChanged;
+        Nav.LocationChanged -= HandleLocationChanged;
+    }
+}

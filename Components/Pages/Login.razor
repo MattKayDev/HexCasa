@@ -1,0 +1,149 @@
+@page "/login"
+@inject CasaOsSessionState Session
+@inject CasaOsApiClient Api
+@inject NavigationManager Nav
+
+<div class="login-backdrop">
+    <div class="login-card">
+        <div style="display:flex; align-items:center; gap:14px; margin-bottom:24px;">
+            <div class="hex-logo-badge" style="width:44px; height:44px;">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3">
+                    <polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"></polygon>
+                    <circle cx="12" cy="12" r="3"></circle>
+                </svg>
+            </div>
+            <div>
+                <h1 style="margin:0; font-size:22px; font-weight:700; letter-spacing:-0.02em;">HexCasa</h1>
+                <div style="font-size:13px; color:var(--text-secondary);">HexOS Command Deck for CasaOS</div>
+            </div>
+        </div>
+
+        <div style="padding:12px 14px; border-radius:12px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); margin-bottom:20px; display:flex; align-items:center; justify-content:space-between; gap:10px;">
+            <div style="display:flex; align-items:center; gap:10px;">
+                @if (_checking)
+                {
+                    <span class="status-dot amber"></span>
+                    <span style="font-size:12.5px; color:var(--text-secondary);">Probing CasaOS instance...</span>
+                }
+                else if (_connInfo?.IsReachable == true)
+                {
+                    <span class="status-dot"></span>
+                    <div>
+                        <div style="font-size:12.5px; font-weight:600; color:var(--text-primary);">CasaOS Online</div>
+                        <div style="font-size:11.5px; color:var(--text-muted);" class="mono">v@_connInfo.Version • @_serverUrl</div>
+                    </div>
+                }
+                else
+                {
+                    <span class="status-dot red"></span>
+                    <div>
+                        <div style="font-size:12.5px; font-weight:600; color:var(--red);">Server Unreachable</div>
+                        <div style="font-size:11.5px; color:var(--text-muted);">@(_connInfo?.ErrorMessage ?? "Check IP or network")</div>
+                    </div>
+                }
+            </div>
+            <button type="button" class="btn btn-sm" @onclick="ProbeServerAsync" disabled="@_checking">Test</button>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(_error))
+        {
+            <div style="padding:11px 14px; border-radius:10px; background:var(--red-dim); border:1px solid rgba(239,68,68,0.3); color:var(--red); font-size:13px; margin-bottom:16px;">
+                @_error
+            </div>
+        }
+
+        <EditForm Model="_form" OnValidSubmit="HandleLoginAsync">
+            <div style="display:flex; flex-direction:column; gap:14px;">
+                <div>
+                    <label class="hex-label">CasaOS Server URL</label>
+                    <input class="hex-input mono" @bind="_serverUrl" placeholder="http://192.168.0.102" />
+                </div>
+
+                <div>
+                    <label class="hex-label">CasaOS Username</label>
+                    <input class="hex-input" @bind="_form.Username" placeholder="Enter your CasaOS username" autocomplete="username" />
+                </div>
+
+                <div>
+                    <label class="hex-label">Password</label>
+                    <input class="hex-input" type="password" @bind="_form.Password" placeholder="••••••••" autocomplete="current-password" />
+                </div>
+
+                <button type="submit" class="btn btn-primary" style="width:100%; padding:11px; margin-top:4px;" disabled="@_submitting">
+                    @(_submitting ? "Signing in..." : "Sign In to CasaOS")
+                </button>
+            </div>
+        </EditForm>
+
+        <div style="display:flex; align-items:center; gap:12px; margin:20px 0;">
+            <div style="flex:1; height:1px; background:var(--border-subtle);"></div>
+            <span style="font-size:11.5px; color:var(--text-muted);">OR</span>
+            <div style="flex:1; height:1px; background:var(--border-subtle);"></div>
+        </div>
+
+        <button type="button" class="btn" style="width:100%; padding:10px;" @onclick="EnterDemoAsync">
+            Preview Full UI (Demo Mode)
+        </button>
+
+        <div style="margin-top:18px; font-size:11.5px; color:var(--text-muted); text-align:center; line-height:1.5;">
+            Credentials are sent directly to your CasaOS server's <span class="mono">/v1/users/login</span> API and never leave your local network.
+        </div>
+    </div>
+</div>
+
+@code {
+    private string _serverUrl = "http://192.168.0.102";
+    private LoginRequest _form = new();
+    private ServerConnectionInfo? _connInfo;
+    private bool _checking;
+    private bool _submitting;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _serverUrl = Session.ServerUrl;
+        if (Session.IsAuthenticated)
+        {
+            Nav.NavigateTo("/");
+            return;
+        }
+        await ProbeServerAsync();
+    }
+
+    private async Task ProbeServerAsync()
+    {
+        _checking = true;
+        StateHasChanged();
+        _connInfo = await Api.CheckConnectionAsync(_serverUrl);
+        _checking = false;
+    }
+
+    private async Task HandleLoginAsync()
+    {
+        _error = null;
+        if (string.IsNullOrWhiteSpace(_form.Username) || string.IsNullOrWhiteSpace(_form.Password))
+        {
+            _error = "Please enter both username and password.";
+            return;
+        }
+
+        _submitting = true;
+        var (ok, err) = await Api.LoginAsync(_serverUrl, _form.Username.Trim(), _form.Password);
+        _submitting = false;
+
+        if (ok)
+        {
+            Nav.NavigateTo("/");
+        }
+        else
+        {
+            _error = err ?? "Sign in failed.";
+        }
+    }
+
+    private async Task EnterDemoAsync()
+    {
+        await Session.EnterDemoModeAsync(_serverUrl);
+        Nav.NavigateTo("/");
+    }
+}

@@ -1,0 +1,288 @@
+@page "/settings"
+@inject CasaOsSessionState Session
+@inject CasaOsApiClient Api
+@inject NavigationManager Nav
+
+<div style="display:flex; flex-direction:column; gap:22px;">
+    <div>
+        <h1 style="margin:0; font-size:20px; font-weight:700;">System Settings</h1>
+        <p style="margin:4px 0 0; font-size:13px; color:var(--text-secondary);">Connection settings, HexCasa preferences, power controls, and CasaOS Expert Mode</p>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_message))
+    {
+        <div style="padding:12px 16px; border-radius:10px; background:var(--accent-dim); color:var(--accent); font-size:13px; display:flex; justify-content:space-between; align-items:center;">
+            <span>@_message</span>
+            <button class="btn btn-sm btn-ghost" @onclick="() => _message = null">Dismiss</button>
+        </div>
+    }
+
+    <div class="hex-grid-2">
+        @* CasaOS Connection *@
+        <div class="hex-card">
+            <div class="hex-card-header">
+                <div>
+                    <h2 class="hex-card-title">CasaOS Backend Connection</h2>
+                    <p class="hex-card-subtitle">Underlying CasaOS instance powering this HexOS deck</p>
+                </div>
+                <span class="badge @(Session.IsDemoMode ? "badge-amber" : "badge-teal")">@(Session.IsDemoMode ? "Demo Mode" : "Live")</span>
+            </div>
+
+            <div style="display:flex; flex-direction:column; gap:14px;">
+                <div>
+                    <label class="hex-label">CasaOS Instance URL</label>
+                    <input class="hex-input mono" @bind="_serverUrl" />
+                </div>
+
+                <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                    <button class="btn btn-primary" @onclick="SaveAndTestAsync" disabled="@_testing">
+                        @(_testing ? "Testing..." : "Save & Test Connection")
+                    </button>
+                    <button class="btn" @onclick="SwitchAccountAsync">Switch Account / Sign Out</button>
+                </div>
+
+                @if (_connTest is not null)
+                {
+                    <div style="padding:12px; border-radius:10px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); font-size:12.5px;">
+                        @if (_connTest.IsReachable)
+                        {
+                            <span style="color:var(--accent); font-weight:600;">✓ Reachable</span>
+                            <span class="mono" style="color:var(--text-secondary);"> — CasaOS v@_connTest.Version</span>
+                        }
+                        else
+                        {
+                            <span style="color:var(--red); font-weight:600;">✗ Unreachable:</span>
+                            <span style="color:var(--text-secondary);"> @_connTest.ErrorMessage</span>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+
+        @* Expert Mode (CasaOS Fallback) *@
+        <div class="hex-card" style="display:flex; flex-direction:column; justify-content:space-between;">
+            <div>
+                <div class="hex-card-header">
+                    <div>
+                        <h2 class="hex-card-title">Expert Mode (CasaOS UI)</h2>
+                        <p class="hex-card-subtitle">Just like HexOS → TrueNAS, drop directly into raw CasaOS anytime</p>
+                    </div>
+                    <span class="badge badge-blue">v@Session.CasaOsVersion</span>
+                </div>
+                <p style="font-size:13px; color:var(--text-secondary); line-height:1.55; margin:0 0 18px;">
+                    HexCasa never modifies CasaOS system files. All Docker Compose stacks, storage mounts, and shares stay 100% compatible with the native CasaOS web interface.
+                </p>
+            </div>
+            <a class="btn btn-primary" href="@Session.ServerUrl" target="_blank" rel="noopener noreferrer" style="align-self:flex-start;">
+                Launch Native CasaOS UI ↗
+            </a>
+        </div>
+    </div>
+
+    <div class="hex-grid-2">
+        @* UI Preferences *@
+        <div class="hex-card">
+            <h2 class="hex-card-title" style="margin-bottom:14px;">Deck Preferences</h2>
+            <div style="display:flex; flex-direction:column; gap:14px;">
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <div>
+                        <div style="font-size:13.5px; font-weight:500;">Appearance Theme</div>
+                        <div style="font-size:12px; color:var(--text-secondary);">Currently @(Session.IsDarkMode ? "Dark Mode (HexOS Default)" : "Light Mode")</div>
+                    </div>
+                    <button class="btn" @onclick="Session.ToggleThemeAsync">Toggle Theme</button>
+                </div>
+
+                <div style="display:flex; justify-content:space-between; align-items:center; padding-top:12px; border-top:1px solid var(--border-subtle);">
+                    <div>
+                        <div style="font-size:13.5px; font-weight:500;">Telemetry Refresh Interval</div>
+                        <div style="font-size:12px; color:var(--text-secondary);">Dashboard CPU / RAM / Net polling rate</div>
+                    </div>
+                    <select class="hex-input" style="width:120px;" @bind="Session.PollingIntervalSeconds">
+                        <option value="2">2 sec</option>
+                        <option value="3">3 sec</option>
+                        <option value="5">5 sec</option>
+                        <option value="10">10 sec</option>
+                    </select>
+                </div>
+
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; padding-top:12px; border-top:1px solid var(--border-subtle);">
+                    <div>
+                        <div style="font-size:13.5px; font-weight:500;">Hide HexCasa from Apps List</div>
+                        <div style="font-size:12px; color:var(--text-secondary);">Hides the HexCasa container inside HexCasa only (stays visible in native CasaOS)</div>
+                    </div>
+                    <label class="hex-switch">
+                        <input type="checkbox" checked="@Session.HideSelfInAppsList" @onchange="OnHideSelfToggledAsync" />
+                        <span class="hex-switch-slider"></span>
+                    </label>
+                </div>
+
+                @if (Session.HideSelfInAppsList)
+                {
+                    <div style="display:flex; align-items:center; gap:8px;">
+                        <span style="font-size:12px; color:var(--text-muted); white-space:nowrap;">Container name:</span>
+                        <input class="hex-input mono" style="max-width:180px; padding:6px 10px; font-size:12.5px;" @bind="_selfContainerName" />
+                        <button class="btn btn-sm" @onclick="SaveSelfContainerNameAsync">Save</button>
+                    </div>
+                }
+            </div>
+        </div>
+
+        @* CasaOS Port Swap + System Power *@
+        <div class="hex-card" style="display:flex; flex-direction:column; gap:18px;">
+            <div>
+                <h2 class="hex-card-title" style="margin-bottom:4px;">CasaOS Gateway Port</h2>
+                <p class="hex-card-subtitle" style="margin-bottom:12px;">Move CasaOS to port <span class="mono">90</span> so HexCasa can take port <span class="mono">80</span> (<span class="mono">PUT /v1/gateway/port</span>)</p>
+                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                    <input class="hex-input mono" type="number" style="width:120px;" @bind="_gatewayPort" min="1" max="65535" />
+                    <button class="btn btn-primary" disabled="@_savingPort" @onclick="() => _confirmPortChange = true">
+                        @(_savingPort ? "Updating..." : "Change CasaOS Port")
+                    </button>
+                    <button class="btn btn-sm" @onclick="() => _gatewayPort = 90">Preset :90</button>
+                </div>
+            </div>
+
+            <div style="padding-top:14px; border-top:1px solid var(--border-subtle);">
+                <h2 class="hex-card-title" style="margin-bottom:4px;">Power &amp; Maintenance</h2>
+                <p class="hex-card-subtitle" style="margin-bottom:12px;">Send power commands to CasaOS (<span class="mono">/v1/sys/state</span>)</p>
+                <div style="display:flex; gap:12px; flex-wrap:wrap;">
+                    <button class="btn" @onclick='() => _confirmPower = "restart"'>Restart Server</button>
+                    <button class="btn btn-danger" @onclick='() => _confirmPower = "off"'>Shut Down Server</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    @* TBD HexOS Settings Sections *@
+    <div class="hex-grid-3">
+        <div class="hex-card">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <strong style="font-size:14px;">Cloud Deck &amp; Remote Access</strong>
+                <span class="badge-tbd">TBD</span>
+            </div>
+            <p style="margin:0; font-size:12.5px; color:var(--text-secondary); line-height:1.5;">Multi-server HexOS Deck switching and Tailscale/WireGuard remote tunnel status.</p>
+        </div>
+
+        <div class="hex-card">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <strong style="font-size:14px;">Users &amp; Family Permissions</strong>
+                <span class="badge-tbd">TBD</span>
+            </div>
+            <p style="margin:0; font-size:12.5px; color:var(--text-secondary); line-height:1.5;">Role-based user invitations and per-folder SMB access control lists.</p>
+        </div>
+
+        <div class="hex-card">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <strong style="font-size:14px;">Alert Channels</strong>
+                <span class="badge-tbd">TBD</span>
+            </div>
+            <p style="margin:0; font-size:12.5px; color:var(--text-secondary); line-height:1.5;">Email, Discord, and Pushover alerts for disk health and container downtime.</p>
+        </div>
+    </div>
+</div>
+
+@if (_confirmPortChange)
+{
+    <div class="hex-overlay" @onclick="() => _confirmPortChange = false">
+        <div class="hex-modal" style="max-width:440px;" @onclick:stopPropagation="true">
+            <div style="padding:22px 24px;">
+                <h3 style="margin:0 0 8px; font-size:16px;">Move CasaOS to Port @_gatewayPort?</h3>
+                <p style="margin:0 0 18px; font-size:13px; color:var(--text-secondary); line-height:1.5;">
+                    CasaOS Gateway will restart on port <span class="mono">@_gatewayPort</span> and HexCasa's backend URL will automatically update to match. Make sure port <span class="mono">@_gatewayPort</span> is not in use by another app.
+                </p>
+                <div style="display:flex; justify-content:flex-end; gap:10px;">
+                    <button class="btn" @onclick="() => _confirmPortChange = false">Cancel</button>
+                    <button class="btn btn-primary" @onclick="ConfirmGatewayPortChangeAsync">Move CasaOS to :@_gatewayPort</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_confirmPower is not null)
+{
+    <div class="hex-overlay" @onclick="() => _confirmPower = null">
+        <div class="hex-modal" style="max-width:420px;" @onclick:stopPropagation="true">
+            <div style="padding:22px 24px;">
+                <h3 style="margin:0 0 8px; font-size:16px;">Confirm System @(_confirmPower == "restart" ? "Restart" : "Shutdown")</h3>
+                <p style="margin:0 0 18px; font-size:13px; color:var(--text-secondary); line-height:1.5;">
+                    Are you sure you want to @(_confirmPower == "restart" ? "restart" : "shut down") your CasaOS server at <span class="mono">@Session.ServerUrl</span>?
+                </p>
+                <div style="display:flex; justify-content:flex-end; gap:10px;">
+                    <button class="btn" @onclick="() => _confirmPower = null">Cancel</button>
+                    <button class="btn btn-danger" @onclick="ExecutePowerAsync">Confirm</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private string _serverUrl = "";
+    private string _selfContainerName = "hexcasa";
+    private int _gatewayPort = 80;
+    private bool _savingPort;
+    private bool _confirmPortChange;
+    private bool _testing;
+    private ServerConnectionInfo? _connTest;
+    private string? _message;
+    private string? _confirmPower;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _serverUrl = Session.ServerUrl;
+        _selfContainerName = Session.SelfContainerName;
+        if (Session.IsAuthenticated)
+        {
+            _gatewayPort = await Api.GetGatewayPortAsync();
+        }
+    }
+
+    private async Task OnHideSelfToggledAsync(ChangeEventArgs e)
+    {
+        var hide = (bool)(e.Value ?? true);
+        await Session.SetHideSelfAsync(hide, _selfContainerName);
+        _message = hide
+            ? $"'{Session.SelfContainerName}' is now hidden from HexCasa's Apps list (still visible in CasaOS)."
+            : "HexCasa container is now shown in the Apps list.";
+    }
+
+    private async Task SaveSelfContainerNameAsync()
+    {
+        await Session.SetHideSelfAsync(Session.HideSelfInAppsList, _selfContainerName);
+        _message = $"Updated hidden container name to '{Session.SelfContainerName}'.";
+    }
+
+    private async Task ConfirmGatewayPortChangeAsync()
+    {
+        _confirmPortChange = false;
+        _savingPort = true;
+        StateHasChanged();
+        var (ok, msg) = await Api.SetGatewayPortAsync(_gatewayPort);
+        _savingPort = false;
+        _message = msg;
+        if (ok) _serverUrl = Session.ServerUrl;
+    }
+
+    private async Task SaveAndTestAsync()
+    {
+        _testing = true;
+        await Session.SetServerUrlAsync(_serverUrl);
+        _connTest = await Api.CheckConnectionAsync(_serverUrl);
+        _testing = false;
+    }
+
+    private async Task SwitchAccountAsync()
+    {
+        await Session.SignOutAsync();
+        Nav.NavigateTo("/login");
+    }
+
+    private async Task ExecutePowerAsync()
+    {
+        if (_confirmPower is null) return;
+        var action = _confirmPower;
+        _confirmPower = null;
+        var (_, msg) = await Api.PowerActionAsync(action);
+        _message = msg;
+    }
+}

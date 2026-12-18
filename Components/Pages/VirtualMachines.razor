@@ -1,0 +1,69 @@
+@page "/vms"
+
+<div style="display:flex; flex-direction:column; gap:22px;">
+    <div class="tbd-hero">
+        <div>
+            <div style="display:flex; align-items:center; gap:10px; margin-bottom:8px;">
+                <h1 style="margin:0; font-size:20px; font-weight:700;">Virtual Machines</h1>
+                <span class="badge-tbd">TBD — PLANNED</span>
+            </div>
+            <p style="margin:0; font-size:13.5px; color:var(--text-secondary); max-width:740px; line-height:1.55;">
+                HexOS includes one-click Virtual Machines and appliance templates (such as Home Assistant OS, Ubuntu Server, and Windows). Because stock CasaOS does not ship a native KVM/libvirt REST API, this module is staged as <strong>TBD</strong> and ready for a future libvirt/QEMU companion bridge.
+            </p>
+        </div>
+        <button class="btn btn-primary" disabled>+ Deploy VM (TBD)</button>
+    </div>
+
+    <div class="hex-grid-3">
+        <div class="hex-card">
+            <span class="kpi-label">Allocated vCPUs</span>
+            <div class="kpi-value" style="margin-top:8px;">0 <span style="font-size:14px; color:var(--text-muted);">cores</span></div>
+            <div class="kpi-sub">KVM bridge not connected</div>
+        </div>
+        <div class="hex-card">
+            <span class="kpi-label">Allocated RAM</span>
+            <div class="kpi-value" style="margin-top:8px;">0 <span style="font-size:14px; color:var(--text-muted);">GB</span></div>
+            <div class="kpi-sub">Memory ballooning TBD</div>
+        </div>
+        <div class="hex-card">
+            <span class="kpi-label">Running Instances</span>
+            <div class="kpi-value" style="margin-top:8px;">0</div>
+            <div class="kpi-sub">Browser VNC console TBD</div>
+        </div>
+    </div>
+
+    <div class="hex-card">
+        <div class="hex-card-header">
+            <div>
+                <h2 class="hex-card-title">Curated Appliance Templates</h2>
+                <p class="hex-card-subtitle">Planned HexOS-style 1-click VM blueprints</p>
+            </div>
+            <span class="badge-tbd">TBD</span>
+        </div>
+
+        <div class="hex-grid-3">
+            @foreach (var tpl in Templates)
+            {
+                <div class="app-card" style="opacity:0.85;">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                        <strong style="font-size:14.5px;">@tpl.Name</strong>
+                        <span class="badge badge-muted mono">@tpl.Specs</span>
+                    </div>
+                    <p style="margin:0; font-size:12.5px; color:var(--text-secondary); line-height:1.5;">@tpl.Description</p>
+                    <div style="display:flex; justify-content:flex-end; padding-top:8px; border-top:1px solid var(--border-subtle);">
+                        <button class="btn btn-sm" disabled>Coming Soon</button>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private static readonly (string Name, string Specs, string Description)[] Templates =
+    [
+        ("Home Assistant OS", "2 vCPU • 4 GB", "Full supervised Home Assistant appliance with add-on store and automatic snapshots."),
+        ("Ubuntu Server 24.04 LTS", "2 vCPU • 4 GB", "Clean cloud-init Linux VM for isolated workloads, lab testing, or self-hosted services."),
+        ("Windows 11 Desktop", "4 vCPU • 8 GB", "Browser-accessible remote desktop VM via noVNC / SPICE.")
+    ];
+}

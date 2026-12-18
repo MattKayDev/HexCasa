@@ -1,0 +1,67 @@
+@page "/backups"
+@inject CasaOsSessionState Session
+
+<div style="display:flex; flex-direction:column; gap:22px;">
+    <div class="tbd-hero">
+        <div>
+            <div style="display:flex; align-items:center; gap:10px; margin-bottom:8px;">
+                <h1 style="margin:0; font-size:20px; font-weight:700;">Buddy Backup</h1>
+                <span class="badge-tbd">TBD — PLANNED</span>
+            </div>
+            <p style="margin:0; font-size:13.5px; color:var(--text-secondary); max-width:760px; line-height:1.55;">
+                HexOS Buddy Backup lets you pair your server with a trusted friend or off-site node for automatic encrypted cross-server backups. This screen is staged as <strong>TBD</strong> — ready to wire into Restic, Borg, or Syncthing over Tailscale/WireGuard on CasaOS.
+            </p>
+        </div>
+        <button class="btn btn-primary" disabled>+ Pair Buddy Server (TBD)</button>
+    </div>
+
+    @* Visual Topology Preview *@
+    <div class="hex-card">
+        <div class="hex-card-header">
+            <div>
+                <h2 class="hex-card-title">Backup Topology</h2>
+                <p class="hex-card-subtitle">Encrypted off-site replication map</p>
+            </div>
+            <span class="badge-tbd">TBD</span>
+        </div>
+
+        <div class="hex-grid-3" style="align-items:center;">
+            <div style="padding:18px; border-radius:14px; background:var(--bg-surface-2); border:1px solid rgba(20,216,180,0.3);">
+                <div style="display:flex; align-items:center; gap:8px; margin-bottom:6px;">
+                    <span class="status-dot"></span>
+                    <strong>This Server (Local)</strong>
+                </div>
+                <div class="mono" style="font-size:12px; color:var(--text-muted);">@Session.ServerUrl</div>
+                <div style="font-size:12.5px; color:var(--text-secondary); margin-top:10px;">
+                    Outbound backup sets: <strong>0 configured</strong>
+                </div>
+            </div>
+
+            <div style="text-align:center; color:var(--text-muted); font-size:12.5px;">
+                <div class="mono" style="margin-bottom:4px;">◄── End-to-End Encrypted ──►</div>
+                <div>No peer tunnel active (TBD)</div>
+            </div>
+
+            <div style="padding:18px; border-radius:14px; background:var(--bg-surface-2); border:1px dashed var(--border-strong);">
+                <div style="display:flex; align-items:center; gap:8px; margin-bottom:6px;">
+                    <span class="status-dot muted"></span>
+                    <strong>Buddy Node</strong>
+                </div>
+                <div style="font-size:12.5px; color:var(--text-secondary);">
+                    Invite a friend's CasaOS / HexCasa server to exchange encrypted backup storage.
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="hex-grid-2">
+        <div class="hex-card">
+            <h3 class="hex-card-title" style="margin-bottom:8px;">Data You Send (Off-site)</h3>
+            <p style="margin:0; font-size:13px; color:var(--text-secondary);">No outbound backup jobs configured yet. Planned support for encrypted scheduled snapshots of <span class="mono">/DATA</span> folders.</p>
+        </div>
+        <div class="hex-card">
+            <h3 class="hex-card-title" style="margin-bottom:8px;">Data You Host (For Buddies)</h3>
+            <p style="margin:0; font-size:13px; color:var(--text-secondary);">0 GB allocated for buddy nodes. Planned quota controls and zero-knowledge encryption.</p>
+        </div>
+    </div>
+</div>

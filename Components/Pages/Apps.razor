@@ -1,0 +1,1069 @@
+@page "/apps"
+@inject CasaOsSessionState Session
+@inject CasaOsApiClient Api
+@inject NavigationManager Nav
+
+<div style="display:flex; flex-direction:column; gap:20px;">
+    @* Top Controls *@
+    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:14px;">
+        <div class="tabs">
+            <button class="tab-btn @(_tab == "installed" ? "active" : "")" @onclick='() => _tab = "installed"'>
+                Installed (@_installed.Count)
+            </button>
+            <button class="tab-btn @(_tab == "store" ? "active" : "")" @onclick="OpenStoreTabAsync">
+                App Center (@(_storeLoaded ? _store.Count.ToString() : "1-Click"))
+            </button>
+        </div>
+
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <input class="hex-input" style="width:240px;"
+                   placeholder="@(_tab == "store" ? "Search all app stores..." : "Search installed apps...")"
+                   @bind="_search" @bind:event="oninput" />
+            <button class="btn btn-primary" @onclick="OpenCustomInstallModal">+ Install Custom App</button>
+            @if (_tab == "store")
+            {
+                <button class="btn" @onclick="OpenStoresModalAsync">App Stores</button>
+                <button class="btn" @onclick="SyncStoresAsync" disabled="@_syncingStores">
+                    @(_syncingStores ? "Syncing..." : "Sync Stores")
+                </button>
+            }
+            <button class="btn" @onclick="RefreshCurrentTabAsync" disabled="@_loading">
+                @(_loading ? "Loading..." : "Refresh")
+            </button>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_bannerMessage))
+    {
+        <div style="padding:12px 16px; border-radius:10px; background:var(--accent-dim); border:1px solid var(--border-accent); color:var(--accent-bright); font-size:13px; display:flex; justify-content:space-between; align-items:center; gap:10px;">
+            <span>@_bannerMessage</span>
+            <button class="btn btn-sm btn-ghost" @onclick="() => _bannerMessage = null">Dismiss</button>
+        </div>
+    }
+
+    @if (_tab == "installed")
+    {
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            @foreach (var f in new[] { "All", "Running", "Stopped" })
+            {
+                <button class="btn btn-sm @(_statusFilter == f ? "btn-primary" : "")" @onclick="() => _statusFilter = f">@f</button>
+            }
+        </div>
+
+        @if (FilteredInstalled.Count == 0)
+        {
+            <div class="hex-card" style="text-align:center; padding:44px 20px; color:var(--text-secondary);">
+                <div style="font-size:15px; font-weight:600; color:var(--text-primary); margin-bottom:6px;">No matching apps</div>
+                <div style="font-size:13px; margin-bottom:16px;">Install new self-hosted apps with one click from the App Center.</div>
+                <button class="btn btn-primary" @onclick="OpenStoreTabAsync">Explore App Center</button>
+            </div>
+        }
+        else
+        {
+            <div class="hex-grid-3">
+                @foreach (var app in FilteredInstalled)
+                {
+                    var launchUrl = app.GetLaunchUrl(Session.ServerUrl);
+                    <div class="app-card">
+                        <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:12px;">
+                            <div style="display:flex; align-items:center; gap:12px; min-width:0;">
+                                <div class="app-icon-box">
+                                    @if (!string.IsNullOrWhiteSpace(app.Icon))
+                                    {
+                                        <img src="@app.Icon" alt="@app.Title" />
+                                    }
+                                    else
+                                    {
+                                        <span style="font-weight:700; color:var(--accent-bright);">@app.Title[..1].ToUpperInvariant()</span>
+                                    }
+                                </div>
+                                <div style="min-width:0;">
+                                    <div style="font-weight:600; font-size:14.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">@app.Title</div>
+                                    <div style="display:flex; align-items:center; gap:6px; margin-top:4px; flex-wrap:wrap;">
+                                        <span class="badge @(app.IsRunning ? "badge-green" : "badge-muted")">@(app.IsRunning ? "Running" : app.Status)</span>
+                                        @if (!string.IsNullOrWhiteSpace(app.Port))
+                                        {
+                                            <span class="mono" style="font-size:11.5px; color:var(--text-muted);">:@app.Port</span>
+                                        }
+                                    </div>
+                                </div>
+                            </div>
+                            <button class="btn btn-sm" title="Edit App Settings" @onclick="() => OpenEditAsync(app)">Edit</button>
+                        </div>
+
+                        <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; padding-top:10px; border-top:1px solid var(--border-subtle);">
+                            <div style="display:flex; gap:6px;">
+                                @if (!string.IsNullOrWhiteSpace(launchUrl) && app.IsRunning)
+                                {
+                                    <a class="btn btn-sm btn-primary" href="@launchUrl" target="_blank" rel="noopener noreferrer">Open</a>
+                                }
+                                <button class="btn btn-sm" @onclick="() => OpenLogsAsync(app)">Logs</button>
+                            </div>
+
+                            <div style="display:flex; gap:6px;">
+                                @if (app.IsRunning)
+                                {
+                                    <button class="btn btn-sm" disabled="@(_busyApp == app.Name)" @onclick='() => SetStatusAsync(app.Name, "restart")'>Restart</button>
+                                    <button class="btn btn-sm btn-danger" disabled="@(_busyApp == app.Name)" @onclick='() => SetStatusAsync(app.Name, "stop")'>Stop</button>
+                                }
+                                else
+                                {
+                                    <button class="btn btn-sm btn-primary" disabled="@(_busyApp == app.Name)" @onclick='() => SetStatusAsync(app.Name, "start")'>Start</button>
+                                    <button class="btn btn-sm btn-danger" disabled="@(_busyApp == app.Name)" @onclick="() => _confirmUninstall = app">Remove</button>
+                                }
+                            </div>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+    }
+    else
+    {
+        @* App Store / Curated 1-Click Center *@
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            @foreach (var cat in StoreCategories)
+            {
+                <button class="btn btn-sm @(_selectedCategory == cat ? "btn-primary" : "")" @onclick="() => _selectedCategory = cat">@cat</button>
+            }
+        </div>
+
+        @if (_loading)
+        {
+            <div class="hex-card" style="text-align:center; padding:44px; color:var(--text-secondary);">
+                Loading CasaOS App Store catalog...
+            </div>
+        }
+        else if (FilteredStore.Count == 0)
+        {
+            <div class="hex-card" style="text-align:center; padding:44px; color:var(--text-secondary);">
+                No store apps match your search.
+            </div>
+        }
+        else
+        {
+            var filteredList = FilteredStore;
+            <div style="display:flex; justify-content:space-between; align-items:center; font-size:12.5px; color:var(--text-secondary);">
+                <span>Showing @Math.Min(_storeDisplayLimit, filteredList.Count) of @filteredList.Count app(s) across your CasaOS App Stores</span>
+            </div>
+            <div class="hex-grid-3">
+                @foreach (var app in filteredList.Take(_storeDisplayLimit))
+                {
+                    var alreadyInstalled = app.IsInstalled || _installed.Any(i => i.StoreAppId.Equals(app.Id, StringComparison.OrdinalIgnoreCase) || i.Name.Equals(app.Id, StringComparison.OrdinalIgnoreCase));
+                    <div class="app-card">
+                        <div style="display:flex; align-items:flex-start; gap:12px;">
+                            <div class="app-icon-box">
+                                @if (!string.IsNullOrWhiteSpace(app.Icon))
+                                {
+                                    <img src="@app.Icon" alt="@app.Title" />
+                                }
+                                else
+                                {
+                                    <span style="font-weight:700; color:var(--accent-bright);">@app.Title[..1].ToUpperInvariant()</span>
+                                }
+                            </div>
+                            <div style="min-width:0; flex:1;">
+                                <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+                                    <strong style="font-size:14.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">@app.Title</strong>
+                                    <span class="badge @(app.Featured ? "badge-purple" : "badge-muted")">@(app.Featured ? "★ " + app.Category : app.Category)</span>
+                                </div>
+                                <div style="font-size:12.5px; color:var(--text-secondary); margin-top:4px; line-height:1.45; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;">
+                                    @(string.IsNullOrWhiteSpace(app.Tagline) ? app.Description : app.Tagline)
+                                </div>
+                            </div>
+                        </div>
+
+                        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:10px; border-top:1px solid var(--border-subtle); margin-top:auto;">
+                            <span style="font-size:11.5px; color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">@(string.IsNullOrWhiteSpace(app.Developer) ? "CasaOS Store" : app.Developer)</span>
+                            @if (alreadyInstalled)
+                            {
+                                <span class="badge badge-green">Installed</span>
+                            }
+                            else
+                            {
+                                <div style="display:flex; gap:6px;">
+                                    <button class="btn btn-sm" disabled="@(_installingId == app.Id)" @onclick="() => CustomizeStoreAppAsync(app)">Customize</button>
+                                    <button class="btn btn-sm btn-primary" disabled="@(_installingId == app.Id)" @onclick="() => InstallAppAsync(app)">
+                                        @(_installingId == app.Id ? "Installing..." : "Install")
+                                    </button>
+                                </div>
+                            }
+                        </div>
+                    </div>
+                }
+            </div>
+
+            @if (filteredList.Count > _storeDisplayLimit)
+            {
+                <div style="text-align:center; padding-top:6px;">
+                    <button class="btn" @onclick="() => _storeDisplayLimit += 48">
+                        Load More (@(filteredList.Count - _storeDisplayLimit) remaining)
+                    </button>
+                </div>
+            }
+        }
+    }
+</div>
+
+@* Edit App Settings Modal (Visual + Docker Compose YAML) *@
+@if (_editApp is not null)
+{
+    <div class="hex-overlay" @onclick="CloseEditModal">
+        <div class="hex-modal" style="max-width:780px;" @onclick:stopPropagation="true">
+            <div style="padding:18px 22px; border-bottom:1px solid var(--border-subtle); display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+                <div style="display:flex; align-items:center; gap:12px;">
+                    <div class="app-icon-box" style="width:40px; height:40px;">
+                        @if (!string.IsNullOrWhiteSpace(_editApp.Icon))
+                        {
+                            <img src="@_editApp.Icon" alt="@_editApp.Title" />
+                        }
+                        else
+                        {
+                            <span style="font-weight:700; color:var(--accent-bright);">@_editApp.Title[..1].ToUpperInvariant()</span>
+                        }
+                    </div>
+                    <div>
+                        <strong style="font-size:16px;">Edit @_editApp.Title</strong>
+                        <div class="mono" style="font-size:11.5px; color:var(--text-muted);">@_editApp.Name • CasaOS Compose</div>
+                    </div>
+                </div>
+
+                <div style="display:flex; align-items:center; gap:8px;">
+                    <button class="btn btn-sm" disabled="@_savingEdit" @onclick="CheckImageUpdateAsync">Update Image</button>
+                    <button class="btn btn-sm btn-ghost" @onclick="CloseEditModal">Close</button>
+                </div>
+            </div>
+
+            <div style="padding:12px 22px; border-bottom:1px solid var(--border-subtle); display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; background:var(--bg-surface-2);">
+                <div class="tabs">
+                    <button class="tab-btn @(_editTab == "visual" ? "active" : "")" @onclick="SwitchToVisualTab">Visual Settings</button>
+                    <button class="tab-btn @(_editTab == "yaml" ? "active" : "")" @onclick="SwitchToYamlTab">Compose YAML</button>
+                </div>
+
+                @if (_editSettings.AllServices.Count > 1 && _editTab == "visual")
+                {
+                    <div style="display:flex; align-items:center; gap:8px;">
+                        <span style="font-size:12px; color:var(--text-secondary);">Service:</span>
+                        <select class="hex-input" style="width:auto; padding:5px 10px; font-size:12.5px;" value="@_editSettings.PrimaryService" @onchange="OnServiceChanged">
+                            @foreach (var svc in _editSettings.AllServices)
+                            {
+                                <option value="@svc">@svc</option>
+                            }
+                        </select>
+                    </div>
+                }
+            </div>
+
+            <div style="padding:18px 22px; overflow-y:auto; flex:1; display:flex; flex-direction:column; gap:18px;">
+                @if (_loadingEdit)
+                {
+                    <div style="text-align:center; padding:40px; color:var(--text-secondary);">Loading compose configuration from CasaOS...</div>
+                }
+                else
+                {
+                    @if (!string.IsNullOrWhiteSpace(_editFeedback))
+                    {
+                        <div style="padding:10px 14px; border-radius:10px; background:@(_editFeedbackIsError ? "var(--red-dim)" : "var(--green-dim)"); color:@(_editFeedbackIsError ? "#f87171" : "var(--green)"); font-size:12.5px;">
+                            @_editFeedback
+                        </div>
+                    }
+
+                    @if (_editTab == "visual")
+                    {
+                        <div class="hex-grid-2">
+                            <div>
+                                <label class="hex-label">Docker Image</label>
+                                <input class="hex-input mono" @bind="_editSettings.Image" placeholder="image:tag" />
+                            </div>
+                            <div>
+                                <label class="hex-label">Restart Policy</label>
+                                <select class="hex-input" @bind="_editSettings.Restart">
+                                    <option value="unless-stopped">unless-stopped</option>
+                                    <option value="always">always</option>
+                                    <option value="on-failure">on-failure</option>
+                                    <option value="no">no</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="hex-label">Web UI Port (CasaOS)</label>
+                                <input class="hex-input mono" @bind="_editSettings.WebUiPort" placeholder="e.g. 8080" />
+                            </div>
+                            <div>
+                                <label class="hex-label">Web UI Path</label>
+                                <input class="hex-input mono" @bind="_editSettings.WebUiIndex" placeholder="/" />
+                            </div>
+                        </div>
+
+                        @* Ports *@
+                        <div>
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                                <strong style="font-size:13.5px;">Port Mappings</strong>
+                                <button class="btn btn-sm" @onclick="() => _editSettings.Ports.Add(new PortMappingRow())">+ Add Port</button>
+                            </div>
+                            @if (_editSettings.Ports.Count == 0)
+                            {
+                                <div style="font-size:12px; color:var(--text-muted);">No published port mappings.</div>
+                            }
+                            else
+                            {
+                                <div style="display:flex; flex-direction:column; gap:8px;">
+                                    @foreach (var p in _editSettings.Ports)
+                                    {
+                                        <div class="port-row">
+                                            <input class="hex-input mono" @bind="p.Host" placeholder="Host Port" />
+                                            <input class="hex-input mono" @bind="p.Container" placeholder="Container Port" />
+                                            <select class="hex-input" @bind="p.Protocol">
+                                                <option value="tcp">TCP</option>
+                                                <option value="udp">UDP</option>
+                                            </select>
+                                            <button class="btn btn-sm btn-danger" @onclick="() => _editSettings.Ports.Remove(p)">✕</button>
+                                        </div>
+                                    }
+                                </div>
+                            }
+                        </div>
+
+                        @* Volumes *@
+                        <div>
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                                <strong style="font-size:13.5px;">Volume Mounts</strong>
+                                <button class="btn btn-sm" @onclick="() => _editSettings.Volumes.Add(new VolumeMappingRow())">+ Add Volume</button>
+                            </div>
+                            @if (_editSettings.Volumes.Count == 0)
+                            {
+                                <div style="font-size:12px; color:var(--text-muted);">No volume mounts configured.</div>
+                            }
+                            else
+                            {
+                                <div style="display:flex; flex-direction:column; gap:8px;">
+                                    @foreach (var v in _editSettings.Volumes)
+                                    {
+                                        <div class="kv-row">
+                                            <input class="hex-input mono" @bind="v.Source" placeholder="Host Path (/DATA/...)" />
+                                            <input class="hex-input mono" @bind="v.Target" placeholder="Container Path (/config)" />
+                                            <button class="btn btn-sm btn-danger" @onclick="() => _editSettings.Volumes.Remove(v)">✕</button>
+                                        </div>
+                                    }
+                                </div>
+                            }
+                        </div>
+
+                        @* Environment Variables *@
+                        <div>
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                                <strong style="font-size:13.5px;">Environment Variables</strong>
+                                <button class="btn btn-sm" @onclick="() => _editSettings.Environment.Add(new EnvVarRow())">+ Add Variable</button>
+                            </div>
+                            @if (_editSettings.Environment.Count == 0)
+                            {
+                                <div style="font-size:12px; color:var(--text-muted);">No environment variables configured.</div>
+                            }
+                            else
+                            {
+                                <div style="display:flex; flex-direction:column; gap:8px;">
+                                    @foreach (var env in _editSettings.Environment)
+                                    {
+                                        <div class="kv-row">
+                                            <input class="hex-input mono" @bind="env.Key" placeholder="KEY" />
+                                            <input class="hex-input mono" @bind="env.Value" placeholder="VALUE" />
+                                            <button class="btn btn-sm btn-danger" @onclick="() => _editSettings.Environment.Remove(env)">✕</button>
+                                        </div>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <div>
+                            <label class="hex-label">docker-compose.yml (CasaOS Compose Specification)</label>
+                            <textarea class="hex-yaml-editor" @bind="_editYaml" spellcheck="false"></textarea>
+                        </div>
+                    }
+                }
+            </div>
+
+            <div style="padding:14px 22px; border-top:1px solid var(--border-subtle); display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; background:var(--bg-surface-2);">
+                <button class="btn btn-sm" disabled="@(_loadingEdit || _savingEdit)" @onclick="() => SaveEditAsync(dryRun: true)">
+                    Validate YAML
+                </button>
+                <div style="display:flex; gap:8px;">
+                    <button class="btn" @onclick="CloseEditModal">Cancel</button>
+                    <button class="btn btn-primary" disabled="@(_loadingEdit || _savingEdit)" @onclick="() => SaveEditAsync(dryRun: false)">
+                        @(_savingEdit ? "Applying..." : "Save & Apply")
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@* Custom / Store-Customized App Install Modal *@
+@if (_showInstallModal)
+{
+    <div class="hex-overlay" @onclick="() => _showInstallModal = false">
+        <div class="hex-modal" style="max-width:780px;" @onclick:stopPropagation="true">
+            <div style="padding:18px 22px; border-bottom:1px solid var(--border-subtle); display:flex; align-items:center; justify-content:space-between;">
+                <div>
+                    <strong style="font-size:16px;">@_installModalTitle</strong>
+                    <div style="font-size:12px; color:var(--text-muted);">Deploy directly to CasaOS via <span class="mono">POST /v2/app_management/compose</span></div>
+                </div>
+                <button class="btn btn-sm btn-ghost" @onclick="() => _showInstallModal = false">Close</button>
+            </div>
+
+            <div style="padding:12px 22px; border-bottom:1px solid var(--border-subtle); background:var(--bg-surface-2); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                <div class="tabs">
+                    <button class="tab-btn @(_installTab == "visual" ? "active" : "")" @onclick="SwitchInstallToVisual">Visual Builder</button>
+                    <button class="tab-btn @(_installTab == "yaml" ? "active" : "")" @onclick="SwitchInstallToYaml">Compose YAML</button>
+                </div>
+                @if (_installIsStoreCustomize)
+                {
+                    <span class="badge badge-purple">Pre-filled from App Store</span>
+                }
+            </div>
+
+            <div style="padding:18px 22px; overflow-y:auto; flex:1; display:flex; flex-direction:column; gap:16px;">
+                @if (!string.IsNullOrWhiteSpace(_installFeedback))
+                {
+                    <div style="padding:10px 14px; border-radius:10px; background:@(_installFeedbackIsError ? "var(--red-dim)" : "var(--green-dim)"); color:@(_installFeedbackIsError ? "#f87171" : "var(--green)"); font-size:12.5px;">
+                        @_installFeedback
+                    </div>
+                }
+
+                @if (_installTab == "visual")
+                {
+                    <div class="hex-grid-2">
+                        <div>
+                            <label class="hex-label">App Name (lowercase, no spaces)</label>
+                            <input class="hex-input mono" @bind="_installSettings.AppName" placeholder="e.g. my-app" />
+                        </div>
+                        <div>
+                            <label class="hex-label">Docker Image</label>
+                            <input class="hex-input mono" @bind="_installSettings.Image" placeholder="e.g. nginx:latest" />
+                        </div>
+                        <div>
+                            <label class="hex-label">Web UI Port</label>
+                            <input class="hex-input mono" @bind="_installSettings.WebUiPort" placeholder="e.g. 8080" />
+                        </div>
+                        <div>
+                            <label class="hex-label">Restart Policy</label>
+                            <select class="hex-input" @bind="_installSettings.Restart">
+                                <option value="unless-stopped">unless-stopped</option>
+                                <option value="always">always</option>
+                                <option value="on-failure">on-failure</option>
+                                <option value="no">no</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div>
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                            <strong style="font-size:13.5px;">Port Mappings</strong>
+                            <button class="btn btn-sm" @onclick="() => _installSettings.Ports.Add(new PortMappingRow())">+ Add Port</button>
+                        </div>
+                        <div style="display:flex; flex-direction:column; gap:8px;">
+                            @foreach (var p in _installSettings.Ports)
+                            {
+                                <div class="port-row">
+                                    <input class="hex-input mono" @bind="p.Host" placeholder="Host Port" />
+                                    <input class="hex-input mono" @bind="p.Container" placeholder="Container Port" />
+                                    <select class="hex-input" @bind="p.Protocol">
+                                        <option value="tcp">TCP</option>
+                                        <option value="udp">UDP</option>
+                                    </select>
+                                    <button class="btn btn-sm btn-danger" @onclick="() => _installSettings.Ports.Remove(p)">✕</button>
+                                </div>
+                            }
+                        </div>
+                    </div>
+
+                    <div>
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                            <strong style="font-size:13.5px;">Volume Mounts (including /mnt/ shares)</strong>
+                            <button class="btn btn-sm" @onclick="() => _installSettings.Volumes.Add(new VolumeMappingRow())">+ Add Volume</button>
+                        </div>
+                        <div style="display:flex; flex-direction:column; gap:8px;">
+                            @foreach (var v in _installSettings.Volumes)
+                            {
+                                <div class="kv-row">
+                                    <input class="hex-input mono" @bind="v.Source" placeholder="Host (/DATA/... or /mnt/...)" />
+                                    <input class="hex-input mono" @bind="v.Target" placeholder="Container (/data)" />
+                                    <button class="btn btn-sm btn-danger" @onclick="() => _installSettings.Volumes.Remove(v)">✕</button>
+                                </div>
+                            }
+                        </div>
+                    </div>
+
+                    <div>
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                            <strong style="font-size:13.5px;">Environment Variables</strong>
+                            <button class="btn btn-sm" @onclick="() => _installSettings.Environment.Add(new EnvVarRow())">+ Add Variable</button>
+                        </div>
+                        <div style="display:flex; flex-direction:column; gap:8px;">
+                            @foreach (var env in _installSettings.Environment)
+                            {
+                                <div class="kv-row">
+                                    <input class="hex-input mono" @bind="env.Key" placeholder="KEY" />
+                                    <input class="hex-input mono" @bind="env.Value" placeholder="VALUE" />
+                                    <button class="btn btn-sm btn-danger" @onclick="() => _installSettings.Environment.Remove(env)">✕</button>
+                                </div>
+                            }
+                        </div>
+                    </div>
+                }
+                else
+                {
+                    <div>
+                        <label class="hex-label">Docker Compose YAML</label>
+                        <textarea class="hex-yaml-editor" @bind="_installYaml" spellcheck="false"></textarea>
+                    </div>
+                }
+            </div>
+
+            <div style="padding:14px 22px; border-top:1px solid var(--border-subtle); display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; background:var(--bg-surface-2);">
+                <button class="btn btn-sm" disabled="@_deployingCustom" @onclick="() => DeployCustomAsync(dryRun: true)">Validate YAML</button>
+                <div style="display:flex; gap:8px;">
+                    <button class="btn" @onclick="() => _showInstallModal = false">Cancel</button>
+                    <button class="btn btn-primary" disabled="@_deployingCustom" @onclick="() => DeployCustomAsync(dryRun: false)">
+                        @(_deployingCustom ? "Deploying..." : "Install App")
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@* App Stores Manager Modal *@
+@if (_showStoresModal)
+{
+    <div class="hex-overlay" @onclick="() => _showStoresModal = false">
+        <div class="hex-modal" style="max-width:560px;" @onclick:stopPropagation="true">
+            <div style="padding:18px 22px; border-bottom:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center;">
+                <strong style="font-size:16px;">CasaOS App Stores</strong>
+                <button class="btn btn-sm btn-ghost" @onclick="() => _showStoresModal = false">Close</button>
+            </div>
+            <div style="padding:18px 22px; display:flex; flex-direction:column; gap:14px;">
+                <div>
+                    <label class="hex-label">Add Community App Store ZIP URL</label>
+                    <div style="display:flex; gap:8px;">
+                        <input class="hex-input mono" @bind="_newStoreUrl" placeholder="https://github.com/.../archive/refs/heads/main.zip" />
+                        <button class="btn btn-primary" disabled="@_addingStore" @onclick="AddStoreAsync">@(_addingStore ? "Adding..." : "Add")</button>
+                    </div>
+                    <div style="margin-top:8px; display:flex; gap:6px; flex-wrap:wrap;">
+                        <button class="btn btn-sm" @onclick='() => _newStoreUrl = "https://github.com/bigbeartechworld/big-bear-casaos/archive/refs/heads/master.zip"'>
+                            Use BigBearCasaOS
+                        </button>
+                    </div>
+                </div>
+
+                @if (!string.IsNullOrWhiteSpace(_storeFeedback))
+                {
+                    <div style="font-size:12.5px; color:var(--accent-bright);">@_storeFeedback</div>
+                }
+
+                <div style="display:flex; flex-direction:column; gap:8px;">
+                    @foreach (var s in _storeSources)
+                    {
+                        <div style="padding:10px 12px; border-radius:10px; background:var(--bg-surface-2); border:1px solid var(--border-subtle);">
+                            <div style="font-size:13px; font-weight:600;">@(string.IsNullOrWhiteSpace(s.Author) ? $"Store #{s.Id}" : s.Author)</div>
+                            <div class="mono" style="font-size:11.5px; color:var(--text-muted); word-break:break-all;">@s.Url</div>
+                        </div>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@* Logs Modal *@
+@if (_logsApp is not null)
+{
+    <div class="hex-overlay" @onclick="() => _logsApp = null">
+        <div class="hex-modal" @onclick:stopPropagation="true">
+            <div style="padding:16px 20px; border-bottom:1px solid var(--border-subtle); display:flex; align-items:center; justify-content:space-between;">
+                <div>
+                    <strong style="font-size:15px;">@_logsApp.Title — Container Logs</strong>
+                    <div class="mono" style="font-size:11.5px; color:var(--text-muted);">@_logsApp.Name</div>
+                </div>
+                <div style="display:flex; gap:8px;">
+                    <button class="btn btn-sm" @onclick="() => OpenLogsAsync(_logsApp)">Refresh</button>
+                    <button class="btn btn-sm btn-ghost" @onclick="() => _logsApp = null">Close</button>
+                </div>
+            </div>
+            <div style="padding:16px 20px; overflow:auto;">
+                <pre class="hex-code-block">@(_loadingLogs ? "Fetching container logs..." : _logsContent)</pre>
+            </div>
+        </div>
+    </div>
+}
+
+@* Uninstall Confirm Modal *@
+@if (_confirmUninstall is not null)
+{
+    <div class="hex-overlay" @onclick="() => _confirmUninstall = null">
+        <div class="hex-modal" style="max-width:440px;" @onclick:stopPropagation="true">
+            <div style="padding:20px 22px;">
+                <h3 style="margin:0 0 8px; font-size:16px;">Remove @_confirmUninstall.Title?</h3>
+                <p style="margin:0 0 20px; font-size:13px; color:var(--text-secondary); line-height:1.5;">
+                    This will uninstall the Docker Compose stack <span class="mono">@_confirmUninstall.Name</span> from CasaOS.
+                </p>
+                <div style="display:flex; justify-content:flex-end; gap:10px;">
+                    <button class="btn" @onclick="() => _confirmUninstall = null">Cancel</button>
+                    <button class="btn btn-danger" @onclick="ConfirmUninstallAsync">Uninstall App</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "edit")]
+    public string? EditQuery { get; set; }
+
+    private string _tab = "installed";
+    private string _search = "";
+    private string _statusFilter = "All";
+    private string _selectedCategory = "All";
+    private bool _loading;
+    private bool _storeLoaded;
+    private string? _busyApp;
+    private string? _installingId;
+    private string? _bannerMessage;
+
+    private List<InstalledApp> _installed = new();
+    private List<StoreApp> _store = new();
+
+    private InstalledApp? _logsApp;
+    private string _logsContent = "";
+    private bool _loadingLogs;
+    private InstalledApp? _confirmUninstall;
+
+    // Edit App Modal state
+    private InstalledApp? _editApp;
+    private string _editTab = "visual";
+    private string _editYaml = "";
+    private EditableComposeSettings _editSettings = new();
+    private bool _loadingEdit;
+    private bool _savingEdit;
+    private string? _editFeedback;
+    private bool _editFeedbackIsError;
+
+    // Custom / Store-Customize Install Modal state
+    private bool _showInstallModal;
+    private string _installModalTitle = "Install Custom App";
+    private string _installTab = "visual";
+    private string _installYaml = "";
+    private EditableComposeSettings _installSettings = new();
+    private bool _installIsStoreCustomize;
+    private bool _deployingCustom;
+    private string? _installFeedback;
+    private bool _installFeedbackIsError;
+
+    // App Stores Modal
+    private bool _showStoresModal;
+    private List<AppStoreSource> _storeSources = new();
+    private string _newStoreUrl = "";
+    private bool _addingStore;
+    private bool _syncingStores;
+    private int _storeDisplayLimit = 48;
+    private string? _storeFeedback;
+
+    private List<InstalledApp> FilteredInstalled => _installed
+        .Where(a => !Session.ShouldHideApp(a))
+        .Where(a => string.IsNullOrWhiteSpace(_search) ||
+                    a.Title.Contains(_search, StringComparison.OrdinalIgnoreCase) ||
+                    a.Name.Contains(_search, StringComparison.OrdinalIgnoreCase))
+        .Where(a => _statusFilter == "All" ||
+                    (_statusFilter == "Running" && a.IsRunning) ||
+                    (_statusFilter == "Stopped" && !a.IsRunning))
+        .ToList();
+
+    private List<string> StoreCategories =>
+        new[] { "All" }.Concat(_store.Select(s => s.Category).Where(c => !string.IsNullOrWhiteSpace(c)).Distinct().OrderBy(c => c)).Take(12).ToList();
+
+    private List<StoreApp> FilteredStore => _store
+        .Where(a => _selectedCategory == "All" || a.Category.Equals(_selectedCategory, StringComparison.OrdinalIgnoreCase))
+        .Where(a => string.IsNullOrWhiteSpace(_search) ||
+                    a.Title.Contains(_search, StringComparison.OrdinalIgnoreCase) ||
+                    a.Id.Contains(_search, StringComparison.OrdinalIgnoreCase) ||
+                    a.Tagline.Contains(_search, StringComparison.OrdinalIgnoreCase) ||
+                    a.Description.Contains(_search, StringComparison.OrdinalIgnoreCase) ||
+                    a.Category.Contains(_search, StringComparison.OrdinalIgnoreCase) ||
+                    a.Developer.Contains(_search, StringComparison.OrdinalIgnoreCase))
+        .ToList();
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Session.IsAuthenticated) return;
+        await LoadInstalledAsync();
+
+        if (!string.IsNullOrWhiteSpace(EditQuery))
+        {
+            var match = _installed.FirstOrDefault(a => a.Name.Equals(EditQuery, StringComparison.OrdinalIgnoreCase));
+            if (match is not null)
+            {
+                await OpenEditAsync(match);
+            }
+        }
+    }
+
+    private async Task LoadInstalledAsync()
+    {
+        _loading = true;
+        _installed = await Api.GetInstalledAppsAsync();
+        _loading = false;
+    }
+
+    private async Task OpenStoreTabAsync()
+    {
+        _tab = "store";
+        if (!_storeLoaded)
+        {
+            _loading = true;
+            StateHasChanged();
+            _store = await Api.GetAppStoreAsync();
+            _storeLoaded = true;
+            _loading = false;
+        }
+    }
+
+    private async Task RefreshCurrentTabAsync()
+    {
+        if (_tab == "installed")
+        {
+            await LoadInstalledAsync();
+        }
+        else
+        {
+            _loading = true;
+            _store = await Api.GetAppStoreAsync();
+            _storeLoaded = true;
+            _loading = false;
+        }
+    }
+
+    private async Task OpenEditAsync(InstalledApp app)
+    {
+        _editApp = app;
+        _editTab = "visual";
+        _editFeedback = null;
+        _editFeedbackIsError = false;
+        _loadingEdit = true;
+        StateHasChanged();
+
+        var (ok, yaml, err) = await Api.GetComposeYamlAsync(app.Name);
+        if (ok)
+        {
+            _editYaml = yaml;
+            _editSettings = ComposeYamlHelper.Parse(yaml);
+        }
+        else
+        {
+            _editYaml = "";
+            _editSettings = new();
+            _editFeedback = $"Could not load compose settings: {err}";
+            _editFeedbackIsError = true;
+        }
+
+        _loadingEdit = false;
+    }
+
+    private void CloseEditModal()
+    {
+        _editApp = null;
+        _editFeedback = null;
+    }
+
+    private void SwitchToYamlTab()
+    {
+        if (_editTab == "visual" && !string.IsNullOrWhiteSpace(_editYaml))
+        {
+            try
+            {
+                _editYaml = ComposeYamlHelper.ApplyToYaml(_editYaml, _editSettings);
+            }
+            catch { }
+        }
+        _editTab = "yaml";
+    }
+
+    private void SwitchToVisualTab()
+    {
+        if (_editTab == "yaml" && !string.IsNullOrWhiteSpace(_editYaml))
+        {
+            _editSettings = ComposeYamlHelper.Parse(_editYaml, _editSettings.PrimaryService);
+        }
+        _editTab = "visual";
+    }
+
+    private void OnServiceChanged(ChangeEventArgs e)
+    {
+        var newSvc = e.Value?.ToString();
+        if (string.IsNullOrWhiteSpace(newSvc)) return;
+        _editYaml = ComposeYamlHelper.ApplyToYaml(_editYaml, _editSettings);
+        _editSettings = ComposeYamlHelper.Parse(_editYaml, newSvc);
+    }
+
+    private async Task SaveEditAsync(bool dryRun)
+    {
+        if (_editApp is null) return;
+        _savingEdit = true;
+        _editFeedback = null;
+        StateHasChanged();
+
+        var finalYaml = _editTab == "visual" && !string.IsNullOrWhiteSpace(_editYaml)
+            ? ComposeYamlHelper.ApplyToYaml(_editYaml, _editSettings)
+            : _editYaml;
+        _editYaml = finalYaml;
+
+        var (ok, msg) = await Api.SaveComposeYamlAsync(_editApp.Name, finalYaml, dryRun);
+        _editFeedback = msg;
+        _editFeedbackIsError = !ok;
+        _savingEdit = false;
+
+        if (ok && !dryRun)
+        {
+            _bannerMessage = msg;
+            _installed = await Api.GetInstalledAppsAsync();
+            CloseEditModal();
+        }
+    }
+
+    private async Task CheckImageUpdateAsync()
+    {
+        if (_editApp is null) return;
+        _savingEdit = true;
+        var (ok, msg) = await Api.UpdateAppImageAsync(_editApp.Name);
+        _editFeedback = msg;
+        _editFeedbackIsError = !ok;
+        _savingEdit = false;
+    }
+
+    private async Task SetStatusAsync(string name, string action)
+    {
+        _busyApp = name;
+        var (ok, msg) = await Api.SetAppStatusAsync(name, action);
+        if (!ok) _bannerMessage = $"Action failed: {msg}";
+        _installed = await Api.GetInstalledAppsAsync();
+        _busyApp = null;
+    }
+
+    private async Task ConfirmUninstallAsync()
+    {
+        if (_confirmUninstall is null) return;
+        var name = _confirmUninstall.Name;
+        _confirmUninstall = null;
+        _busyApp = name;
+        var (ok, msg) = await Api.UninstallAppAsync(name);
+        _bannerMessage = ok ? $"Uninstalled {name}." : $"Failed to uninstall: {msg}";
+        _installed = await Api.GetInstalledAppsAsync();
+        _busyApp = null;
+    }
+
+    private async Task InstallAppAsync(StoreApp app)
+    {
+        _installingId = app.Id;
+        var (ok, msg) = await Api.InstallStoreAppAsync(app);
+        _bannerMessage = msg;
+        if (ok)
+        {
+            app.IsInstalled = true;
+            _installed = await Api.GetInstalledAppsAsync();
+        }
+        _installingId = null;
+    }
+
+    private async Task OpenLogsAsync(InstalledApp app)
+    {
+        _logsApp = app;
+        _loadingLogs = true;
+        StateHasChanged();
+        _logsContent = await Api.GetAppLogsAsync(app.Name);
+        _loadingLogs = false;
+    }
+
+    private void OpenCustomInstallModal()
+    {
+        _installModalTitle = "Install Custom App";
+        _installIsStoreCustomize = false;
+        _installTab = "visual";
+        _installFeedback = null;
+        _installFeedbackIsError = false;
+        _installSettings = new EditableComposeSettings
+        {
+            AppName = "my-custom-app",
+            PrimaryService = "app",
+            Image = "nginx:latest",
+            Restart = "unless-stopped",
+            WebUiPort = "8088",
+            WebUiIndex = "/",
+            Ports = [new PortMappingRow { Host = "8088", Container = "80", Protocol = "tcp" }],
+            Volumes = [new VolumeMappingRow { Source = "/DATA/AppData/my-custom-app", Target = "/config" }],
+            Environment = [new EnvVarRow { Key = "TZ", Value = "UTC" }]
+        };
+        _installYaml = BuildYamlFromSettings(_installSettings);
+        _showInstallModal = true;
+    }
+
+    private async Task CustomizeStoreAppAsync(StoreApp app)
+    {
+        _installingId = app.Id;
+        StateHasChanged();
+        var (ok, yaml, err) = await Api.GetStoreAppComposeAsync(app.Id);
+        _installingId = null;
+
+        if (!ok)
+        {
+            _bannerMessage = $"Could not load compose template for {app.Title}: {err}";
+            return;
+        }
+
+        _installModalTitle = $"Customize & Install {app.Title}";
+        _installIsStoreCustomize = true;
+        _installTab = "visual";
+        _installFeedback = null;
+        _installFeedbackIsError = false;
+        _installYaml = yaml;
+        _installSettings = ComposeYamlHelper.Parse(yaml);
+        if (string.IsNullOrWhiteSpace(_installSettings.AppName)) _installSettings.AppName = app.Id;
+        _showInstallModal = true;
+    }
+
+    private void SwitchInstallToYaml()
+    {
+        if (_installTab == "visual")
+        {
+            _installYaml = _installIsStoreCustomize && !string.IsNullOrWhiteSpace(_installYaml)
+                ? ComposeYamlHelper.ApplyToYaml(_installYaml, _installSettings)
+                : BuildYamlFromSettings(_installSettings);
+        }
+        _installTab = "yaml";
+    }
+
+    private void SwitchInstallToVisual()
+    {
+        if (_installTab == "yaml" && !string.IsNullOrWhiteSpace(_installYaml))
+        {
+            _installSettings = ComposeYamlHelper.Parse(_installYaml);
+        }
+        _installTab = "visual";
+    }
+
+    private async Task DeployCustomAsync(bool dryRun)
+    {
+        _deployingCustom = true;
+        _installFeedback = null;
+        StateHasChanged();
+
+        var yaml = _installTab == "visual"
+            ? (_installIsStoreCustomize && !string.IsNullOrWhiteSpace(_installYaml)
+                ? ComposeYamlHelper.ApplyToYaml(_installYaml, _installSettings)
+                : BuildYamlFromSettings(_installSettings))
+            : _installYaml;
+        _installYaml = yaml;
+
+        var name = string.IsNullOrWhiteSpace(_installSettings.AppName) ? "custom-app" : _installSettings.AppName.Trim();
+        var (ok, msg) = await Api.InstallCustomComposeAsync(name, yaml, dryRun);
+        _installFeedback = msg;
+        _installFeedbackIsError = !ok;
+        _deployingCustom = false;
+
+        if (ok && !dryRun)
+        {
+            _bannerMessage = msg;
+            _showInstallModal = false;
+            _tab = "installed";
+            _installed = await Api.GetInstalledAppsAsync();
+        }
+    }
+
+    private static string BuildYamlFromSettings(EditableComposeSettings s)
+    {
+        var appName = string.IsNullOrWhiteSpace(s.AppName) ? "custom-app" : s.AppName.Trim().ToLowerInvariant().Replace(' ', '-');
+        var svc = string.IsNullOrWhiteSpace(s.PrimaryService) ? appName : s.PrimaryService;
+        var img = string.IsNullOrWhiteSpace(s.Image) ? "nginx:latest" : s.Image.Trim();
+        var restart = string.IsNullOrWhiteSpace(s.Restart) ? "unless-stopped" : s.Restart.Trim();
+
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine($"name: {appName}");
+        sb.AppendLine("services:");
+        sb.AppendLine($"  {svc}:");
+        sb.AppendLine($"    image: {img}");
+        sb.AppendLine($"    restart: {restart}");
+
+        var env = s.Environment.Where(e => !string.IsNullOrWhiteSpace(e.Key)).ToList();
+        if (env.Count > 0)
+        {
+            sb.AppendLine("    environment:");
+            foreach (var e in env)
+                sb.AppendLine($"      - {e.Key.Trim()}={e.Value}");
+        }
+
+        var ports = s.Ports.Where(p => !string.IsNullOrWhiteSpace(p.Container)).ToList();
+        if (ports.Count > 0)
+        {
+            sb.AppendLine("    ports:");
+            foreach (var p in ports)
+            {
+                sb.AppendLine($"      - target: {p.Container.Trim()}");
+                if (!string.IsNullOrWhiteSpace(p.Host))
+                    sb.AppendLine($"        published: \"{p.Host.Trim()}\"");
+                sb.AppendLine($"        protocol: {(string.IsNullOrWhiteSpace(p.Protocol) ? "tcp" : p.Protocol.Trim())}");
+            }
+        }
+
+        var vols = s.Volumes.Where(v => !string.IsNullOrWhiteSpace(v.Source) && !string.IsNullOrWhiteSpace(v.Target)).ToList();
+        if (vols.Count > 0)
+        {
+            sb.AppendLine("    volumes:");
+            foreach (var v in vols)
+            {
+                sb.AppendLine("      - type: bind");
+                sb.AppendLine($"        source: {v.Source.Trim()}");
+                sb.AppendLine($"        target: {v.Target.Trim()}");
+            }
+        }
+
+        sb.AppendLine("x-casaos:");
+        sb.AppendLine($"  main: {svc}");
+        if (!string.IsNullOrWhiteSpace(s.WebUiPort))
+            sb.AppendLine($"  port_map: \"{s.WebUiPort.Trim()}\"");
+        sb.AppendLine($"  index: {(string.IsNullOrWhiteSpace(s.WebUiIndex) ? "/" : s.WebUiIndex.Trim())}");
+        sb.AppendLine("  title:");
+        sb.AppendLine($"    en_us: {appName}");
+        return sb.ToString();
+    }
+
+    private async Task OpenStoresModalAsync()
+    {
+        _showStoresModal = true;
+        _storeFeedback = null;
+        _storeSources = await Api.GetAppStoreSourcesAsync();
+    }
+
+    private async Task AddStoreAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_newStoreUrl)) return;
+        _addingStore = true;
+        var (ok, msg) = await Api.AddAppStoreSourceAsync(_newStoreUrl.Trim());
+        _storeFeedback = msg;
+        _addingStore = false;
+        if (ok)
+        {
+            _newStoreUrl = "";
+            _storeSources = await Api.GetAppStoreSourcesAsync();
+            _store = await Api.GetAppStoreAsync();
+        }
+    }
+
+    private async Task SyncStoresAsync()
+    {
+        _syncingStores = true;
+        StateHasChanged();
+        var (_, msg) = await Api.SyncAppStoresAsync();
+        _bannerMessage = msg;
+        _store = await Api.GetAppStoreAsync();
+        _storeLoaded = true;
+        _syncingStores = false;
+    }
+}

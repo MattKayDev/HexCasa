@@ -1,0 +1,251 @@
+@page "/terminal"
+@inject CasaOsSessionState Session
+@inject SshDriveControlService SshBridge
+@inject SshTerminalService Term
+@inject IJSRuntime JS
+@implements IDisposable
+
+<div style="display:flex; flex-direction:column; gap:18px;">
+    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px;">
+        <div>
+            <h1 style="margin:0; font-size:21px; font-weight:700;">Host Terminal (SSH)</h1>
+            <p style="margin:4px 0 0; font-size:13px; color:var(--text-secondary);">Interactive Linux shell directly on your CasaOS server</p>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            @if (Term.IsOpen)
+            {
+                <span class="badge badge-green">
+                    <span class="status-dot" style="width:6px; height:6px;"></span>
+                    @SshBridge.ConnectedUser@@@SshBridge.ConnectedHost
+                </span>
+                <button class="btn btn-sm" @onclick="Term.ClearOutput">Clear</button>
+                <button class="btn btn-sm btn-danger" @onclick="CloseSession">Disconnect</button>
+            }
+            else if (SshBridge.IsConnected)
+            {
+                <button class="btn btn-primary" @onclick="OpenShellAsync" disabled="@_opening">
+                    @(_opening ? "Opening Shell..." : $"Open Shell ({SshBridge.ConnectedUser}@{SshBridge.ConnectedHost})")
+                </button>
+            }
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_statusMsg))
+    {
+        <div style="padding:11px 15px; border-radius:10px; background:@(_statusError ? "var(--red-dim)" : "var(--green-dim)"); color:@(_statusError ? "#f87171" : "var(--green)"); font-size:12.5px;">
+            @_statusMsg
+        </div>
+    }
+
+    @if (!SshBridge.IsConnected)
+    {
+        <div class="hex-card" style="max-width:620px;">
+            <div style="padding:14px 16px; border-radius:12px; background:var(--red-dim); border:1px solid rgba(239,68,68,0.4); color:#fca5a5; font-size:12.5px; line-height:1.55; margin-bottom:18px;">
+                <div style="font-weight:700; color:#f87171; margin-bottom:6px; font-size:13px;">
+                    ⚠ Warning: Full OS-Level SSH Shell Access
+                </div>
+                <ul style="margin:0; padding-left:18px; display:flex; flex-direction:column; gap:4px;">
+                    <li>This terminal runs commands directly on your Linux host with your SSH user's permissions.</li>
+                    <li>Incorrect commands (especially with <span class="mono">sudo</span> or <span class="mono">rm</span>) can break CasaOS or cause data loss.</li>
+                    <li>SSH credentials are kept <strong>only in server memory</strong> for this active session and are <strong>never saved</strong> to disk or browser storage.</li>
+                </ul>
+            </div>
+
+            <div style="display:flex; flex-direction:column; gap:14px;">
+                <div class="hex-grid-2">
+                    <div>
+                        <label class="hex-label">Host IP</label>
+                        <input class="hex-input mono" @bind="_host" placeholder="192.168.0.102" />
+                    </div>
+                    <div>
+                        <label class="hex-label">SSH Port</label>
+                        <input class="hex-input mono" type="number" @bind="_port" />
+                    </div>
+                </div>
+
+                <div class="hex-grid-2">
+                    <div>
+                        <label class="hex-label">Linux Username</label>
+                        <input class="hex-input" @bind="_user" placeholder="e.g. ubuntu or root" autocomplete="off" />
+                    </div>
+                    <div>
+                        <label class="hex-label">SSH Password</label>
+                        <input class="hex-input" type="password" @bind="_pass" placeholder="••••••••" autocomplete="off" />
+                    </div>
+                </div>
+
+                <label style="display:flex; align-items:flex-start; gap:10px; font-size:12.5px; color:var(--text-secondary); cursor:pointer; padding:10px 12px; border-radius:10px; background:var(--bg-surface-2); border:1px solid var(--border-subtle);">
+                    <input type="checkbox" @bind="_accepted" style="margin-top:2px;" />
+                    <span>I understand I am entering OS-level SSH credentials with direct shell access to my server.</span>
+                </label>
+
+                <button class="btn btn-primary" disabled="@(!_accepted || _opening)" @onclick="ConnectAndOpenAsync">
+                    @(_opening ? "Connecting..." : "Connect & Open Terminal")
+                </button>
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="hex-card" style="padding:14px; display:flex; flex-direction:column; gap:12px;">
+            @* Quick Command Chips (great on iPhone) *@
+            <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                <button class="btn btn-sm btn-danger" disabled="@(!Term.IsOpen)" @onclick="Term.SendCtrlC">Ctrl+C</button>
+                @foreach (var q in QuickCommands)
+                {
+                    <button class="btn btn-sm mono" disabled="@(!Term.IsOpen)" @onclick="() => RunQuickAsync(q)">@q</button>
+                }
+            </div>
+
+            @* Terminal Output Viewport *@
+            <pre id="hexcasa-term-output"
+                 class="hex-code-block"
+                 style="min-height:360px; max-height:56vh; margin:0; background:#07070b; color:#e4e4e7; font-size:12.5px; line-height:1.5;">@(string.IsNullOrEmpty(Term.Output) ? "Opening SSH shell..." : Term.Output)</pre>
+
+            @* Command Input Bar *@
+            <form @onsubmit="SendCommandAsync" style="display:flex; gap:8px; align-items:center;">
+                <span class="mono" style="color:var(--accent-bright); font-weight:700; font-size:14px;">$</span>
+                <input class="hex-input mono"
+                       style="flex:1;"
+                       placeholder="@(Term.IsOpen ? "Type a command and press Enter..." : "Shell disconnected")"
+                       disabled="@(!Term.IsOpen)"
+                       @bind="_commandInput"
+                       @bind:event="oninput"
+                       @onkeydown="OnInputKeyDown"
+                       autocomplete="off"
+                       autocapitalize="off"
+                       autocorrect="off"
+                       spellcheck="false" />
+                <button type="submit" class="btn btn-primary" disabled="@(!Term.IsOpen)">Send</button>
+            </form>
+        </div>
+    }
+</div>
+
+@code {
+    private static readonly string[] QuickCommands =
+    [
+        "df -h",
+        "lsblk",
+        "docker ps",
+        "ls -la /mnt",
+        "uptime"
+    ];
+
+    private string _host = "192.168.0.102";
+    private int _port = 22;
+    private string _user = "";
+    private string _pass = "";
+    private bool _accepted;
+    private bool _opening;
+    private string? _statusMsg;
+    private bool _statusError;
+
+    private string _commandInput = "";
+    private readonly List<string> _history = new();
+    private int _historyIdx = -1;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _host = Uri.TryCreate(Session.ServerUrl, UriKind.Absolute, out var u) ? u.Host : "192.168.0.102";
+        Term.OnOutputChanged += HandleOutputChanged;
+
+        if (SshBridge.IsConnected && !Term.IsOpen)
+        {
+            await OpenShellAsync();
+        }
+    }
+
+    private void HandleOutputChanged()
+    {
+        InvokeAsync(async () =>
+        {
+            StateHasChanged();
+            try
+            {
+                await JS.InvokeVoidAsync("eval", "var el=document.getElementById('hexcasa-term-output'); if(el){el.scrollTop=el.scrollHeight;}");
+            }
+            catch { }
+        });
+    }
+
+    private async Task ConnectAndOpenAsync()
+    {
+        _opening = true;
+        _statusMsg = null;
+        StateHasChanged();
+
+        var (ok, msg) = await SshBridge.ConnectAsync(_host, _port, _user, _pass);
+        _pass = "";
+        if (!ok)
+        {
+            _statusMsg = msg;
+            _statusError = true;
+            _opening = false;
+            return;
+        }
+
+        await OpenShellAsync();
+    }
+
+    private async Task OpenShellAsync()
+    {
+        _opening = true;
+        _statusMsg = null;
+        StateHasChanged();
+
+        var (ok, msg) = await Term.OpenShellAsync();
+        _opening = false;
+        if (!ok)
+        {
+            _statusMsg = msg;
+            _statusError = true;
+        }
+    }
+
+    private async Task SendCommandAsync()
+    {
+        var cmd = _commandInput;
+        _commandInput = "";
+        if (!string.IsNullOrWhiteSpace(cmd))
+        {
+            _history.Add(cmd);
+            _historyIdx = _history.Count;
+        }
+        await Term.SendLineAsync(cmd);
+    }
+
+    private async Task RunQuickAsync(string cmd)
+    {
+        _history.Add(cmd);
+        _historyIdx = _history.Count;
+        await Term.SendLineAsync(cmd);
+    }
+
+    private void OnInputKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "ArrowUp" && _history.Count > 0)
+        {
+            _historyIdx = Math.Max(0, _historyIdx - 1);
+            _commandInput = _history[_historyIdx];
+        }
+        else if (e.Key == "ArrowDown" && _history.Count > 0)
+        {
+            _historyIdx = Math.Min(_history.Count, _historyIdx + 1);
+            _commandInput = _historyIdx < _history.Count ? _history[_historyIdx] : "";
+        }
+    }
+
+    private void CloseSession()
+    {
+        Term.CloseShell();
+        SshBridge.Disconnect();
+        _statusMsg = "Disconnected from SSH terminal and cleared credentials from memory.";
+        _statusError = false;
+    }
+
+    public void Dispose()
+    {
+        Term.OnOutputChanged -= HandleOutputChanged;
+    }
+}

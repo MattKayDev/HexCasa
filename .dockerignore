@@ -1,0 +1,11 @@
+bin/
+obj/
+.git/
+.github/
+.vs/
+.vscode/
+deploy/
+*.user
+*.suo
+*.log
+README.md

@@ -1,0 +1,239 @@
+@page "/folders"
+@inject CasaOsSessionState Session
+@inject CasaOsApiClient Api
+
+<div style="display:flex; flex-direction:column; gap:22px;">
+    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px;">
+        <div>
+            <h1 style="margin:0; font-size:20px; font-weight:700;">Folders &amp; Network Shares</h1>
+            <p style="margin:4px 0 0; font-size:13px; color:var(--text-secondary);">Manage CasaOS Samba (SMB) shares and browse directories on your server</p>
+        </div>
+        <div style="display:flex; gap:10px;">
+            <button class="btn" @onclick="() => _showNewFolder = true">+ New Folder</button>
+            <button class="btn btn-primary" @onclick="() => _showNewShare = true">+ Share Folder (SMB)</button>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_statusMsg))
+    {
+        <div style="padding:11px 16px; border-radius:10px; background:var(--accent-dim); color:var(--accent); font-size:13px; display:flex; justify-content:space-between; align-items:center;">
+            <span>@_statusMsg</span>
+            <button class="btn btn-sm btn-ghost" @onclick="() => _statusMsg = null">Dismiss</button>
+        </div>
+    }
+
+    @* Samba Shares *@
+    <div class="hex-card">
+        <div class="hex-card-header">
+            <div>
+                <h2 class="hex-card-title">Network Shares (SMB)</h2>
+                <p class="hex-card-subtitle">Access from macOS Finder, Windows Explorer, or Linux</p>
+            </div>
+            <button class="btn btn-sm" @onclick="LoadSharesAsync">Refresh</button>
+        </div>
+
+        @if (_shares.Count == 0)
+        {
+            <div style="padding:20px 0; color:var(--text-secondary); font-size:13px;">No Samba shares configured yet.</div>
+        }
+        else
+        {
+            <div class="hex-grid-3">
+                @foreach (var share in _shares)
+                {
+                    var host = GetServerHost();
+                    <div style="padding:16px; border-radius:12px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); display:flex; flex-direction:column; gap:10px;">
+                        <div style="display:flex; justify-content:space-between; align-items:center;">
+                            <strong style="font-size:14.5px;">@share.Name</strong>
+                            <span class="badge @(share.Anonymous ? "badge-amber" : "badge-teal")">@(share.Anonymous ? "Guest" : "Private")</span>
+                        </div>
+                        <div class="mono" style="font-size:12px; color:var(--text-secondary); word-break:break-all;">
+                            smb://@host/@share.Name
+                        </div>
+                        <div class="mono" style="font-size:11.5px; color:var(--text-muted);">@share.Path</div>
+                        <div style="display:flex; justify-content:space-between; padding-top:8px; border-top:1px solid var(--border-subtle);">
+                            <button class="btn btn-sm" @onclick="() => NavigateFolderAsync(share.Path)">Browse</button>
+                            <button class="btn btn-sm btn-danger" @onclick="() => DeleteShareAsync(share.Id)">Unshare</button>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+
+    @* File & Folder Browser *@
+    <div class="hex-card">
+        <div class="hex-card-header" style="flex-wrap:wrap;">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <h2 class="hex-card-title">Directory Browser</h2>
+                <span class="badge badge-muted mono">@_currentPath</span>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button class="btn btn-sm" @onclick="NavigateUpAsync" disabled="@(_currentPath == "/")">↑ Up</button>
+                <button class="btn btn-sm" @onclick='() => NavigateFolderAsync("/DATA")'>/DATA</button>
+                <button class="btn btn-sm" @onclick='() => NavigateFolderAsync("/mnt")'>/mnt</button>
+                <button class="btn btn-sm" @onclick="() => NavigateFolderAsync(_currentPath)">Refresh</button>
+            </div>
+        </div>
+
+        @if (_loadingFolder)
+        {
+            <div style="padding:28px; text-align:center; color:var(--text-secondary);">Loading directory contents...</div>
+        }
+        else if (_entries.Count == 0)
+        {
+            <div style="padding:28px; text-align:center; color:var(--text-muted); font-size:13px;">This folder is empty.</div>
+        }
+        else
+        {
+            <div style="overflow-x:auto;">
+                <table class="hex-table">
+                    <thead>
+                        <tr>
+                            <th>Name</th>
+                            <th>Type</th>
+                            <th>Size</th>
+                            <th>Modified</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var entry in _entries)
+                        {
+                            <tr style="@(entry.IsDir ? "cursor:pointer;" : "")" @onclick="() => OnEntryClickAsync(entry)">
+                                <td style="font-weight:500;">
+                                    <span style="margin-right:8px;">@(entry.IsDir ? "📁" : "📄")</span>
+                                    @entry.Name
+                                </td>
+                                <td><span class="badge @(entry.IsDir ? "badge-blue" : "badge-muted")">@(entry.IsDir ? "Folder" : "File")</span></td>
+                                <td class="mono">@(entry.IsDir ? "—" : FormatHelpers.FormatBytes(entry.Size))</td>
+                                <td class="mono" style="font-size:12px; color:var(--text-secondary);">@entry.Modified.ToString("yyyy-MM-dd HH:mm")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+</div>
+
+@if (_showNewFolder)
+{
+    <div class="hex-overlay" @onclick="() => _showNewFolder = false">
+        <div class="hex-modal" style="max-width:440px;" @onclick:stopPropagation="true">
+            <div style="padding:22px 24px;">
+                <h3 style="margin:0 0 12px; font-size:16px;">Create New Folder</h3>
+                <label class="hex-label">Folder Name (inside @_currentPath)</label>
+                <input class="hex-input" @bind="_newFolderName" placeholder="e.g. Media" />
+                <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:18px;">
+                    <button class="btn" @onclick="() => _showNewFolder = false">Cancel</button>
+                    <button class="btn btn-primary" @onclick="CreateFolderAsync">Create</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_showNewShare)
+{
+    <div class="hex-overlay" @onclick="() => _showNewShare = false">
+        <div class="hex-modal" style="max-width:460px;" @onclick:stopPropagation="true">
+            <div style="padding:22px 24px;">
+                <h3 style="margin:0 0 12px; font-size:16px;">Create SMB Network Share</h3>
+                <div style="display:flex; flex-direction:column; gap:14px;">
+                    <div>
+                        <label class="hex-label">Directory Path on CasaOS</label>
+                        <input class="hex-input mono" @bind="_newSharePath" placeholder="/DATA/Media" />
+                    </div>
+                    <label style="display:flex; align-items:center; gap:8px; font-size:13px; color:var(--text-secondary);">
+                        <input type="checkbox" @bind="_newShareAnonymous" />
+                        Allow Guest / Anonymous access
+                    </label>
+                </div>
+                <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:18px;">
+                    <button class="btn" @onclick="() => _showNewShare = false">Cancel</button>
+                    <button class="btn btn-primary" @onclick="CreateShareAsync">Share Folder</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "path")]
+    public string? PathQuery { get; set; }
+
+    private string _currentPath = "/DATA";
+    private List<SambaShare> _shares = new();
+    private List<FileSystemEntry> _entries = new();
+    private bool _loadingFolder;
+    private string? _statusMsg;
+
+    private bool _showNewFolder;
+    private string _newFolderName = "";
+
+    private bool _showNewShare;
+    private string _newSharePath = "/DATA/Shared";
+    private bool _newShareAnonymous;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Session.IsAuthenticated) return;
+        var initialPath = string.IsNullOrWhiteSpace(PathQuery) ? "/DATA" : PathQuery;
+        await Task.WhenAll(LoadSharesAsync(), NavigateFolderAsync(initialPath));
+    }
+
+    private async Task LoadSharesAsync() => _shares = await Api.GetSambaSharesAsync();
+
+    private async Task NavigateFolderAsync(string path)
+    {
+        _currentPath = string.IsNullOrWhiteSpace(path) ? "/" : path;
+        _loadingFolder = true;
+        StateHasChanged();
+        _entries = await Api.GetFoldersAsync(_currentPath);
+        _loadingFolder = false;
+    }
+
+    private async Task NavigateUpAsync()
+    {
+        var trimmed = _currentPath.TrimEnd('/');
+        var idx = trimmed.LastIndexOf('/');
+        var parent = idx <= 0 ? "/" : trimmed[..idx];
+        await NavigateFolderAsync(parent);
+    }
+
+    private async Task OnEntryClickAsync(FileSystemEntry entry)
+    {
+        if (entry.IsDir)
+            await NavigateFolderAsync(entry.Path);
+    }
+
+    private async Task CreateFolderAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_newFolderName)) return;
+        var target = $"{_currentPath.TrimEnd('/')}/{_newFolderName.Trim()}";
+        var (ok, msg) = await Api.CreateFolderAsync(target);
+        _statusMsg = msg;
+        _showNewFolder = false;
+        _newFolderName = "";
+        if (ok) await NavigateFolderAsync(_currentPath);
+    }
+
+    private async Task CreateShareAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_newSharePath)) return;
+        var (ok, msg) = await Api.CreateSambaShareAsync(_newSharePath.Trim(), _newShareAnonymous);
+        _statusMsg = msg;
+        _showNewShare = false;
+        if (ok) await LoadSharesAsync();
+    }
+
+    private async Task DeleteShareAsync(string id)
+    {
+        var (_, msg) = await Api.DeleteSambaShareAsync(id);
+        _statusMsg = msg;
+        await LoadSharesAsync();
+    }
+
+    private string GetServerHost() =>
+        Uri.TryCreate(Session.ServerUrl, UriKind.Absolute, out var u) ? u.Host : "192.168.0.102";
+}
