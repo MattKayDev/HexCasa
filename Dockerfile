@@ -1,9 +1,10 @@
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+ARG HEXCASA_VERSION=1.1.0
 WORKDIR /src
 COPY ["HexCasa.csproj", "./"]
 RUN dotnet restore "HexCasa.csproj"
 COPY . .
-RUN dotnet publish "HexCasa.csproj" -c Release -o /app/publish /p:UseAppHost=false
+RUN dotnet publish "HexCasa.csproj" -c Release -o /app/publish /p:UseAppHost=false /p:InformationalVersion=${HEXCASA_VERSION}
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
 WORKDIR /app

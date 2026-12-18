@@ -63,6 +63,9 @@ html, body {
     background: var(--bg-canvas);
     color: var(--text-primary);
     -webkit-font-smoothing: antialiased;
+    -webkit-text-size-adjust: 100%;
+    overflow-x: hidden;
+    touch-action: manipulation;
 }
 
 a {
@@ -79,6 +82,8 @@ button {
 .hex-shell {
     display: flex;
     min-height: 100vh;
+    max-width: 100vw;
+    overflow-x: clip;
     background:
         radial-gradient(ellipse 75% 32% at 55% -8%, rgba(139, 92, 246, 0.14), transparent 70%),
         var(--bg-canvas);
@@ -506,9 +511,25 @@ button {
     }
 
     .hex-grid-4, .hex-grid-3, .hex-grid-2 { grid-template-columns: 1fr; }
-    .hex-content { padding: 16px 14px 86px; }
-    .hex-topbar { padding: 0 14px; }
+    .hex-content { padding: 14px 12px calc(86px + env(safe-area-inset-bottom)); }
+    .hex-topbar { padding: 0 12px; }
+    .hex-card, .hex-hero-card { padding: 16px; border-radius: 14px; }
     .hide-mobile { display: none !important; }
+
+    /* Prevent iOS Safari auto-zoom on form controls (requires >= 16px) */
+    input, select, textarea, .hex-input, .hex-yaml-editor {
+        font-size: 16px !important;
+    }
+
+    .tabs {
+        max-width: 100%;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .kv-row, .port-row {
+        grid-template-columns: 1fr;
+    }
 }
 
 /* Buttons */
