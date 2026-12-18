@@ -5,8 +5,15 @@ using HexCasa.Models;
 
 namespace HexCasa.Services;
 
-public class CasaOsApiClient
+public class CasaOsApiClient : ISystemBackend
 {
+    public BackendDescriptor Backend { get; } = new(
+        Id: "casaos",
+        DisplayName: "CasaOS Gateway",
+        Description: "Connects to an existing CasaOS 0.4.x instance over its REST API.",
+        SupportsNativeHardware: false,
+        SupportsExpertModeUrl: true);
+
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly CasaOsSessionState _session;
     private readonly ILogger<CasaOsApiClient> _logger;
