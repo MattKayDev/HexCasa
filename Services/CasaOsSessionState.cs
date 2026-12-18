@@ -128,6 +128,10 @@ public class CasaOsSessionState
             var savedSelfName = await _js.InvokeAsync<string?>("localStorage.getItem", "hexcasa_self_name");
             if (!string.IsNullOrWhiteSpace(savedSelfName)) SelfContainerName = savedSelfName.Trim();
 
+            var savedPoll = await _js.InvokeAsync<string?>("localStorage.getItem", "hexcasa_poll_sec");
+            if (int.TryParse(savedPoll, out var pollSec) && pollSec >= 0 && pollSec <= 60)
+                PollingIntervalSeconds = pollSec;
+
             var savedPrefs = await _js.InvokeAsync<string?>("localStorage.getItem", "hexcasa_dashboard_prefs");
             if (!string.IsNullOrWhiteSpace(savedPrefs))
             {
@@ -279,6 +283,13 @@ public class CasaOsSessionState
     {
         DashboardPrefs = DashboardLayoutPrefs.Default();
         await SafeRemoveStorageAsync("hexcasa_dashboard_prefs");
+        NotifyStateChanged();
+    }
+
+    public async Task SetPollingIntervalAsync(int seconds)
+    {
+        PollingIntervalSeconds = Math.Clamp(seconds, 0, 60);
+        await SafeSetStorageAsync("hexcasa_poll_sec", PollingIntervalSeconds.ToString());
         NotifyStateChanged();
     }
 

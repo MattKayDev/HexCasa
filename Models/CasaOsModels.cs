@@ -321,6 +321,21 @@ public class AppStoreSource
     public string Author { get; set; } = string.Empty;
 }
 
+public class AppResourceUsage
+{
+    public string Name { get; set; } = string.Empty;
+    public string Title { get; set; } = string.Empty;
+    public string Icon { get; set; } = string.Empty;
+    public double CpuPercent { get; set; }
+    public ulong MemoryUsedBytes { get; set; }
+    public ulong MemoryLimitBytes { get; set; }
+    public ulong StorageBytes { get; set; }
+    public bool StorageMeasured { get; set; }
+    public ulong NetRxBytes { get; set; }
+    public ulong NetTxBytes { get; set; }
+    public double MemoryPercent => MemoryLimitBytes > 0 ? Math.Round((double)MemoryUsedBytes / MemoryLimitBytes * 100, 1) : 0;
+}
+
 public class DashboardLayoutPrefs
 {
     public bool ShowServerBanner { get; set; } = true;

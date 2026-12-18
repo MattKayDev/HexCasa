@@ -1522,6 +1522,174 @@ public class CasaOsApiClient
         }
     }
 
+    // Per-App Real-Time Hardware Usage (GET /v1/container/usage)
+    public async Task<List<AppResourceUsage>> GetContainerUsageAsync()
+    {
+        if (_session.IsDemoMode) return DemoDataProvider.GetDemoContainerUsage();
+
+        var list = new List<AppResourceUsage>();
+        try
+        {
+            var resp = await SendAuthorizedAsync(HttpMethod.Get, "/v1/container/usage");
+            if (!resp.IsSuccessStatusCode) return list;
+
+            var json = await resp.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
+                return list;
+
+            foreach (var item in data.EnumerateArray())
+            {
+                var icon = GetString(item, "icon");
+                var title = item.TryGetProperty("title", out var tElem)
+                    ? FormatHelpers.PickLocalized(tElem, "")
+                    : "";
+
+                // CasaOS DockerStatsModel has { icon, title, data, previous } (no top-level "name")
+                JsonElement statsObj = default;
+                bool hasStats = false;
+                JsonDocument? nestedStatsDoc = null;
+                if (item.TryGetProperty("data", out var dElem))
+                {
+                    if (dElem.ValueKind == JsonValueKind.Object)
+                    {
+                        statsObj = dElem;
+                        hasStats = true;
+                    }
+                    else if (dElem.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(dElem.GetString()))
+                    {
+                        try
+                        {
+                            nestedStatsDoc = JsonDocument.Parse(dElem.GetString()!);
+                            statsObj = nestedStatsDoc.RootElement;
+                            hasStats = statsObj.ValueKind == JsonValueKind.Object;
+                        }
+                        catch { }
+                    }
+                }
+
+                var name = GetString(item, "name").TrimStart('/');
+                if (string.IsNullOrWhiteSpace(name) && hasStats)
+                    name = GetString(statsObj, "name").TrimStart('/');
+                if (string.IsNullOrWhiteSpace(name))
+                    name = title;
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    nestedStatsDoc?.Dispose();
+                    continue;
+                }
+                if (string.IsNullOrWhiteSpace(title)) title = name;
+
+                double cpuPct = 0;
+                ulong memUsed = 0;
+                ulong memLimit = 0;
+                ulong netRx = 0;
+                ulong netTx = 0;
+
+                if (hasStats)
+                {
+                    if (statsObj.TryGetProperty("memory_stats", out var memStats) && memStats.ValueKind == JsonValueKind.Object)
+                    {
+                        var usage = GetULong(memStats, "usage");
+                        ulong cache = 0;
+                        if (memStats.TryGetProperty("stats", out var innerStats) && innerStats.ValueKind == JsonValueKind.Object)
+                        {
+                            cache = GetULong(innerStats, "inactive_file", "cache");
+                        }
+                        memUsed = usage > cache ? usage - cache : usage;
+                        memLimit = GetULong(memStats, "limit");
+                    }
+
+                    if (statsObj.TryGetProperty("cpu_stats", out var cpuStats) && cpuStats.ValueKind == JsonValueKind.Object)
+                    {
+                        ulong curTotal = 0;
+                        if (cpuStats.TryGetProperty("cpu_usage", out var cu))
+                            curTotal = GetULong(cu, "total_usage");
+                        ulong curSys = GetULong(cpuStats, "system_cpu_usage");
+                        int onlineCpus = GetInt(cpuStats, "online_cpus");
+                        if (onlineCpus <= 0) onlineCpus = 1;
+
+                        JsonElement preCpu = default;
+                        bool hasPre = false;
+                        JsonDocument? nestedPrevDoc = null;
+
+                        if (item.TryGetProperty("previous", out var prevElem) || item.TryGetProperty("pre", out prevElem))
+                        {
+                            if (prevElem.ValueKind == JsonValueKind.Object && prevElem.TryGetProperty("cpu_stats", out preCpu) && preCpu.ValueKind == JsonValueKind.Object)
+                                hasPre = true;
+                            else if (prevElem.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(prevElem.GetString()))
+                            {
+                                try
+                                {
+                                    nestedPrevDoc = JsonDocument.Parse(prevElem.GetString()!);
+                                    if (nestedPrevDoc.RootElement.TryGetProperty("cpu_stats", out preCpu) && preCpu.ValueKind == JsonValueKind.Object)
+                                        hasPre = true;
+                                }
+                                catch { }
+                            }
+                        }
+
+                        if (!hasPre && statsObj.TryGetProperty("precpu_stats", out preCpu) && preCpu.ValueKind == JsonValueKind.Object)
+                            hasPre = true;
+
+                        if (hasPre)
+                        {
+                            ulong preTotal = 0;
+                            if (preCpu.TryGetProperty("cpu_usage", out var pcu))
+                                preTotal = GetULong(pcu, "total_usage");
+                            ulong preSys = GetULong(preCpu, "system_cpu_usage");
+
+                            if (curTotal >= preTotal && curSys > preSys)
+                            {
+                                var cpuDelta = (double)(curTotal - preTotal);
+                                var sysDelta = (double)(curSys - preSys);
+                                cpuPct = Math.Round((cpuDelta / sysDelta) * onlineCpus * 100.0, 1);
+                            }
+                        }
+                        nestedPrevDoc?.Dispose();
+                    }
+
+                    if (statsObj.TryGetProperty("networks", out var nets) && nets.ValueKind == JsonValueKind.Object)
+                    {
+                        foreach (var netProp in nets.EnumerateObject())
+                        {
+                            if (netProp.Value.ValueKind == JsonValueKind.Object)
+                            {
+                                netRx += GetULong(netProp.Value, "rx_bytes");
+                                netTx += GetULong(netProp.Value, "tx_bytes");
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    cpuPct = GetDouble(item, "cpu", "cpu_percent");
+                    memUsed = GetULong(item, "memory", "mem", "mem_used");
+                    memLimit = GetULong(item, "mem_limit", "limit");
+                }
+
+                nestedStatsDoc?.Dispose();
+
+                list.Add(new AppResourceUsage
+                {
+                    Name = name,
+                    Title = title,
+                    Icon = icon,
+                    CpuPercent = cpuPct,
+                    MemoryUsedBytes = memUsed,
+                    MemoryLimitBytes = memLimit,
+                    NetRxBytes = netRx,
+                    NetTxBytes = netTx
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to load /v1/container/usage");
+        }
+        return list;
+    }
+
     // Resilient JSON helpers
     private static string? ExtractMessage(string body)
     {

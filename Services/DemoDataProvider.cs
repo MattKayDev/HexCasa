@@ -537,6 +537,41 @@ public static class DemoDataProvider
         }
     }
 
+    public static List<AppResourceUsage> GetDemoContainerUsage()
+    {
+        const ulong hostMem = 16UL * 1024 * 1024 * 1024;
+        var baseProfiles = new Dictionary<string, (double cpu, ulong ramMb, ulong storageMb)>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["plex"] = (6.4, 1840, 24_600),
+            ["immich"] = (4.2, 2310, 86_400),
+            ["jellyfin"] = (2.1, 920, 11_200),
+            ["home-assistant"] = (1.5, 640, 3_400),
+            ["adguard-home"] = (0.4, 145, 420),
+            ["syncthing"] = (0.0, 0, 1_850)
+        };
+
+        var list = new List<AppResourceUsage>();
+        foreach (var app in DemoApps)
+        {
+            (double cpu, ulong ramMb, ulong storageMb) prof = baseProfiles.TryGetValue(app.Name, out var p) ? p : (0.8, 256UL, 512UL);
+            var running = app.IsRunning;
+            var cpu = running ? Math.Max(0.1, Math.Round(prof.cpu + (Rng.NextDouble() - 0.5) * 2.2, 1)) : 0;
+            var ram = running ? (ulong)(Math.Max(16L, (long)prof.ramMb + Rng.Next(-35, 45)) * 1024L * 1024L) : 0UL;
+            list.Add(new AppResourceUsage
+            {
+                Name = app.Name,
+                Title = app.Title,
+                Icon = app.Icon,
+                CpuPercent = cpu,
+                MemoryUsedBytes = ram,
+                MemoryLimitBytes = hostMem,
+                StorageBytes = prof.storageMb * 1024UL * 1024UL,
+                StorageMeasured = true
+            });
+        }
+        return list;
+    }
+
     public static List<FileSystemEntry> GetFolders(string path)
     {
         if (path == "/DATA" || path == "/")
