@@ -607,8 +607,8 @@ public class CasaOsApiClient
     {
         if (_session.IsDemoMode)
         {
-            _session.AddNotification("App Image Checked", $"{appName} is up to date (Demo).", "info");
-            return (true, $"{appName} is already on the latest image (Demo).");
+            _session.AddNotification("App Image Updated", $"{appName} updated to latest image (Demo).", "success");
+            return (true, $"{appName} updated to the latest image (Demo).");
         }
 
         try
@@ -626,6 +626,54 @@ public class CasaOsApiClient
         {
             return (false, ex.Message);
         }
+    }
+
+    public async Task<HashSet<string>> GetUpgradableAppsAsync()
+    {
+        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (_session.IsDemoMode)
+        {
+            result.Add("plex");
+            result.Add("immich");
+            return result;
+        }
+
+        try
+        {
+            var resp = await SendAuthorizedAsync(HttpMethod.Get, "/v2/app_management/apps/upgradable");
+            if (!resp.IsSuccessStatusCode) return result;
+
+            var json = await resp.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("data", out var data)) return result;
+
+            if (data.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in data.EnumerateArray())
+                {
+                    if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+                        result.Add(item.GetString()!);
+                    else if (item.ValueKind == JsonValueKind.Object)
+                    {
+                        var id = GetString(item, "name", "store_app_id", "id");
+                        if (!string.IsNullOrWhiteSpace(id)) result.Add(id);
+                    }
+                }
+            }
+            else if (data.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var prop in data.EnumerateObject())
+                {
+                    if (!string.IsNullOrWhiteSpace(prop.Name))
+                        result.Add(prop.Name);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to check /v2/app_management/apps/upgradable");
+        }
+        return result;
     }
 
     public async Task<List<StoreApp>> GetAppStoreAsync()
