@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="HexCasa.Mobile.Pages.ServerSetupPage"
+             BackgroundColor="#0D0C14"
+             NavigationPage.HasNavigationBar="False">
+
+    <ScrollView Padding="20,56,20,36">
+        <VerticalStackLayout Spacing="20" MaximumWidthRequest="520" HorizontalOptions="Center">
+
+            <!-- Brand Header -->
+            <VerticalStackLayout Spacing="6" HorizontalOptions="Center">
+                <Label Text="HexCasa"
+                       FontSize="28"
+                       FontAttributes="Bold"
+                       TextColor="#F8FAFC"
+                       HorizontalTextAlignment="Center" />
+                <Label Text="Connect to your HexCasa server with automatic Local LAN → Remote fallback"
+                       FontSize="13.5"
+                       TextColor="#94A3B8"
+                       HorizontalTextAlignment="Center" />
+            </VerticalStackLayout>
+
+            <!-- Saved Servers -->
+            <Border x:Name="SavedServersCard"
+                    IsVisible="False"
+                    BackgroundColor="#161522"
+                    Stroke="#2D2B42"
+                    StrokeThickness="1"
+                    StrokeShape="RoundRectangle 16"
+                    Padding="16">
+                <VerticalStackLayout Spacing="12">
+                    <Label Text="Saved Servers" FontSize="15" FontAttributes="Bold" TextColor="#F8FAFC" />
+                    <VerticalStackLayout x:Name="SavedServersList" Spacing="10" />
+                </VerticalStackLayout>
+            </Border>
+
+            <!-- Add / Edit Server Card -->
+            <Border BackgroundColor="#161522"
+                    Stroke="#2D2B42"
+                    StrokeThickness="1"
+                    StrokeShape="RoundRectangle 16"
+                    Padding="18">
+                <VerticalStackLayout Spacing="14">
+                    <HorizontalStackLayout Spacing="8">
+                        <Label x:Name="FormTitleLabel"
+                               Text="Add HexCasa Server"
+                               FontSize="16"
+                               FontAttributes="Bold"
+                               TextColor="#F8FAFC"
+                               VerticalOptions="Center" />
+                    </HorizontalStackLayout>
+
+                    <VerticalStackLayout Spacing="5">
+                        <Label Text="Server Name" FontSize="12" TextColor="#94A3B8" />
+                        <Border BackgroundColor="#0F0E18" Stroke="#2D2B42" StrokeShape="RoundRectangle 10" Padding="10,4">
+                            <Entry x:Name="NameEntry"
+                                   Placeholder="Home Server"
+                                   PlaceholderColor="#475569"
+                                   TextColor="#F8FAFC"
+                                   BackgroundColor="Transparent"
+                                   FontSize="15" />
+                        </Border>
+                    </VerticalStackLayout>
+
+                    <VerticalStackLayout Spacing="5">
+                        <Label Text="Local LAN IP / URL (used when at home on Wi-Fi)" FontSize="12" TextColor="#94A3B8" />
+                        <Border BackgroundColor="#0F0E18" Stroke="#2D2B42" StrokeShape="RoundRectangle 10" Padding="10,4">
+                            <Entry x:Name="LocalUrlEntry"
+                                   Placeholder="http://192.168.0.102"
+                                   PlaceholderColor="#475569"
+                                   TextColor="#F8FAFC"
+                                   BackgroundColor="Transparent"
+                                   Keyboard="Url"
+                                   FontSize="15" />
+                        </Border>
+                    </VerticalStackLayout>
+
+                    <VerticalStackLayout Spacing="5">
+                        <Label Text="Remote Access URL (optional fallback — Cloudflare / Tailscale / Nginx)" FontSize="12" TextColor="#94A3B8" />
+                        <Border BackgroundColor="#0F0E18" Stroke="#2D2B42" StrokeShape="RoundRectangle 10" Padding="10,4">
+                            <Entry x:Name="RemoteUrlEntry"
+                                   Placeholder="https://hexcasa.yourdomain.com"
+                                   PlaceholderColor="#475569"
+                                   TextColor="#F8FAFC"
+                                   BackgroundColor="Transparent"
+                                   Keyboard="Url"
+                                   FontSize="15" />
+                        </Border>
+                    </VerticalStackLayout>
+
+                    <Grid ColumnDefinitions="*,Auto" Padding="4,4">
+                        <VerticalStackLayout Grid.Column="0" Spacing="2" VerticalOptions="Center">
+                            <Label Text="Prefer Local LAN (Auto-Fallback)" FontSize="13.5" FontAttributes="Bold" TextColor="#F8FAFC" />
+                            <Label Text="Probes Local IP first (1.8s), falls back to Remote if away" FontSize="11.5" TextColor="#94A3B8" />
+                        </VerticalStackLayout>
+                        <Switch x:Name="PreferLanSwitch"
+                                Grid.Column="1"
+                                IsToggled="True"
+                                OnColor="#7C3AED"
+                                ThumbColor="#F8FAFC"
+                                VerticalOptions="Center" />
+                    </Grid>
+
+                    <!-- Probe / Test Output -->
+                    <Border x:Name="TestResultBox"
+                            IsVisible="False"
+                            BackgroundColor="#0F0E18"
+                            Stroke="#3B2F63"
+                            StrokeShape="RoundRectangle 10"
+                            Padding="12">
+                        <Label x:Name="TestResultLabel"
+                               FontSize="12.5"
+                               TextColor="#CBD5E1"
+                               LineBreakMode="WordWrap" />
+                    </Border>
+
+                    <!-- Actions -->
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="10" Margin="0,4,0,0">
+                        <Button x:Name="TestButton"
+                                Grid.Column="0"
+                                Text="Test URLs"
+                                Clicked="OnTestClicked"
+                                BackgroundColor="#232136"
+                                TextColor="#E2E8F0"
+                                BorderColor="#383556"
+                                BorderWidth="1"
+                                CornerRadius="11"
+                                HeightRequest="46"
+                                FontAttributes="Bold" />
+                        <Button x:Name="SaveConnectButton"
+                                Grid.Column="1"
+                                Text="Save &amp; Connect"
+                                Clicked="OnSaveAndConnectClicked"
+                                BackgroundColor="#7C3AED"
+                                TextColor="#FFFFFF"
+                                CornerRadius="11"
+                                HeightRequest="46"
+                                FontAttributes="Bold" />
+                    </Grid>
+
+                    <Button x:Name="CancelEditButton"
+                            IsVisible="False"
+                            Text="Cancel Editing"
+                            Clicked="OnCancelEditClicked"
+                            BackgroundColor="Transparent"
+                            TextColor="#94A3B8"
+                            FontSize="13" />
+                </VerticalStackLayout>
+            </Border>
+
+            <Label Text="HexCasa Mobile v0.14.0 • Local LAN + Remote Auto-Switch"
+                   FontSize="11.5"
+                   TextColor="#64748B"
+                   HorizontalTextAlignment="Center" />
+
+        </VerticalStackLayout>
+    </ScrollView>
+</ContentPage>
