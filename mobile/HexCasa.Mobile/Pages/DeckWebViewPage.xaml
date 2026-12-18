@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="HexCasa.Mobile.Pages.DeckWebViewPage"
+             BackgroundColor="#0D0C14"
+             NavigationPage.HasNavigationBar="False">
+
+    <Grid RowDefinitions="Auto,*" SafeAreaEdges="Top">
+        <!-- Compact Native Status & Switcher Bar -->
+        <Grid Grid.Row="0"
+              BackgroundColor="#12111C"
+              Padding="12,8"
+              ColumnDefinitions="Auto,*,Auto,Auto,Auto"
+              ColumnSpacing="8">
+
+            <Border x:Name="ModePill"
+                    Grid.Column="0"
+                    BackgroundColor="#1F1D30"
+                    StrokeThickness="0"
+                    StrokeShape="RoundRectangle 10"
+                    Padding="8,4"
+                    VerticalOptions="Center">
+                <Label x:Name="ModeLabel"
+                       Text="● Connecting..."
+                       FontSize="11.5"
+                       FontAttributes="Bold"
+                       TextColor="#C4B5FD" />
+            </Border>
+
+            <Label x:Name="ServerTitleLabel"
+                   Grid.Column="1"
+                   Text="Home Server"
+                   FontSize="13"
+                   FontAttributes="Bold"
+                   TextColor="#E2E8F0"
+                   VerticalOptions="Center"
+                   LineBreakMode="TailTruncation" />
+
+            <Button Grid.Column="2"
+                    Text="LAN"
+                    Clicked="OnReprobeClicked"
+                    BackgroundColor="#1F1D30"
+                    TextColor="#CBD5E1"
+                    CornerRadius="8"
+                    HeightRequest="30"
+                    Padding="10,0"
+                    FontSize="11.5" />
+
+            <Button Grid.Column="3"
+                    Text="↻"
+                    Clicked="OnReloadClicked"
+                    BackgroundColor="#1F1D30"
+                    TextColor="#CBD5E1"
+                    CornerRadius="8"
+                    HeightRequest="30"
+                    WidthRequest="34"
+                    Padding="0"
+                    FontSize="14" />
+
+            <Button Grid.Column="4"
+                    Text="Servers"
+                    Clicked="OnServersClicked"
+                    BackgroundColor="#7C3AED"
+                    TextColor="#FFFFFF"
+                    CornerRadius="8"
+                    HeightRequest="30"
+                    Padding="10,0"
+                    FontSize="11.5"
+                    FontAttributes="Bold" />
+        </Grid>
+
+        <!-- Full-Screen HexCasa WebView -->
+        <Grid Grid.Row="1">
+            <WebView x:Name="HexWebView"
+                     BackgroundColor="#0D0C14"
+                     Navigated="OnWebViewNavigated" />
+
+            <!-- Resolving / Connecting Overlay -->
+            <Grid x:Name="LoadingOverlay"
+                  BackgroundColor="#E60D0C14"
+                  IsVisible="True">
+                <VerticalStackLayout VerticalOptions="Center" HorizontalOptions="Center" Spacing="12" Padding="24">
+                    <ActivityIndicator IsRunning="True" Color="#9333EA" HeightRequest="36" WidthRequest="36" />
+                    <Label x:Name="LoadingStatusLabel"
+                           Text="Checking Local LAN first..."
+                           FontSize="14"
+                           TextColor="#E2E8F0"
+                           HorizontalTextAlignment="Center" />
+                </VerticalStackLayout>
+            </Grid>
+
+            <!-- Offline / Error Overlay -->
+            <Grid x:Name="ErrorOverlay"
+                  BackgroundColor="#F20D0C14"
+                  IsVisible="False">
+                <VerticalStackLayout VerticalOptions="Center" HorizontalOptions="Center" Spacing="14" Padding="28" MaximumWidthRequest="380">
+                    <Label Text="Unable to Reach HexCasa"
+                           FontSize="18"
+                           FontAttributes="Bold"
+                           TextColor="#F8FAFC"
+                           HorizontalTextAlignment="Center" />
+                    <Label x:Name="ErrorMessageLabel"
+                           Text="Neither Local LAN nor Remote URL responded."
+                           FontSize="13"
+                           TextColor="#94A3B8"
+                           HorizontalTextAlignment="Center" />
+                    <HorizontalStackLayout Spacing="10" HorizontalOptions="Center">
+                        <Button Text="Retry"
+                                Clicked="OnReprobeClicked"
+                                BackgroundColor="#7C3AED"
+                                TextColor="#FFFFFF"
+                                CornerRadius="10"
+                                Padding="20,10"
+                                FontAttributes="Bold" />
+                        <Button Text="Edit Servers"
+                                Clicked="OnServersClicked"
+                                BackgroundColor="#232136"
+                                TextColor="#E2E8F0"
+                                CornerRadius="10"
+                                Padding="16,10" />
+                    </HorizontalStackLayout>
+                </VerticalStackLayout>
+            </Grid>
+        </Grid>
+    </Grid>
+</ContentPage>
