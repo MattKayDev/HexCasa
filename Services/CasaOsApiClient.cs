@@ -219,6 +219,35 @@ public class CasaOsApiClient : ISystemBackend
     }
 
     // System Utilization
+    public async Task<(bool Ok, string Message)> ChangePasswordAsync(string oldPassword, string newPassword)
+    {
+        if (string.IsNullOrWhiteSpace(oldPassword) || string.IsNullOrWhiteSpace(newPassword))
+            return (false, "Both current and new passwords are required.");
+        if (newPassword.Length < 6)
+            return (false, "New password must be at least 6 characters.");
+
+        if (_session.IsDemoMode)
+            return (true, "CasaOS password updated (Demo).");
+
+        try
+        {
+            var payload = JsonSerializer.Serialize(new { old_password = oldPassword, password = newPassword });
+            using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+            var resp = await SendAuthorizedAsync(HttpMethod.Put, "/v1/users/password", content);
+            var body = await resp.Content.ReadAsStringAsync();
+            if (resp.IsSuccessStatusCode)
+            {
+                _session.AddNotification("Password Changed", "Updated CasaOS account password.", "success");
+                return (true, "CasaOS password updated successfully.");
+            }
+            return (false, ExtractMessage(body) ?? $"Failed (HTTP {(int)resp.StatusCode})");
+        }
+        catch (Exception ex)
+        {
+            return (false, ex.Message);
+        }
+    }
+
     public async Task<SystemUtilization> GetUtilizationAsync()
     {
         if (_session.IsDemoMode) return DemoDataProvider.GetUtilization();

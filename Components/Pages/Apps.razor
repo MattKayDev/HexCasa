@@ -1,6 +1,7 @@
 @page "/apps"
 @inject CasaOsSessionState Session
 @inject ISystemBackend Api
+@inject WebBookmarkStore Bookmarks
 @inject NavigationManager Nav
 @implements IDisposable
 
@@ -36,6 +37,7 @@
                     <button class="btn" disabled="@_checkingUpdates" @onclick="CheckForUpdatesAsync">
                         @(_checkingUpdates ? "Checking Updates..." : "Check for Updates")
                     </button>
+                    <button class="btn" @onclick="OpenAddBookmarkModal">+ Web Link</button>
                 }
                 <button class="btn btn-primary" @onclick="OpenCustomInstallModal">+ Install Custom App</button>
                 @if (_tab == "store")
@@ -219,6 +221,10 @@
                                     <a class="btn btn-sm btn-primary" href="@launchUrl" target="_blank" rel="noopener noreferrer">Open</a>
                                 }
                                 <button class="btn btn-sm" @onclick="() => OpenLogsAsync(app)">Logs</button>
+                                @if (app.IsRunning && (Session.Permissions.IsAdmin || Session.Permissions.CanAccessTerminal))
+                                {
+                                    <a class="btn btn-sm" href="@($"/terminal?container={Uri.EscapeDataString(app.Name)}")" title="Open Container Shell (docker exec)">Shell</a>
+                                }
                             </div>
 
                             @if (Session.Permissions.IsAdmin || Session.Permissions.CanManageApps)
@@ -239,6 +245,56 @@
                         </div>
                     </div>
                 }
+            </div>
+        }
+
+        @* Pinned Custom Web Links *@
+        @if (_bookmarks.Count > 0)
+        {
+            <div class="hex-card" style="margin-top:4px;">
+                <div class="hex-card-header">
+                    <div>
+                        <h2 class="hex-card-title">Pinned Web Links</h2>
+                        <p class="hex-card-subtitle">Quick shortcuts to external services (Router, Proxmox, Pi-hole, Switches)</p>
+                    </div>
+                    @if (Session.Permissions.IsAdmin || Session.Permissions.CanManageApps)
+                    {
+                        <button class="btn btn-sm" @onclick="OpenAddBookmarkModal">+ Add Link</button>
+                    }
+                </div>
+                <div class="hex-grid-3">
+                    @foreach (var bm in _bookmarks)
+                    {
+                        <div class="app-card" style="gap:10px;">
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
+                                <div style="display:flex; align-items:center; gap:10px; min-width:0;">
+                                    <div class="app-icon-box" style="width:38px; height:38px;">
+                                        @if (!string.IsNullOrWhiteSpace(bm.IconUrl))
+                                        {
+                                            <img src="@bm.IconUrl" alt="@bm.Title" />
+                                        }
+                                        else
+                                        {
+                                            <span style="font-weight:700; color:var(--accent-bright);">🔗</span>
+                                        }
+                                    </div>
+                                    <div style="min-width:0;">
+                                        <div style="font-weight:600; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">@bm.Title</div>
+                                        <div class="mono" style="font-size:11px; color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">@bm.Url</div>
+                                    </div>
+                                </div>
+                                <span class="badge badge-muted">@bm.Category</span>
+                            </div>
+                            <div style="display:flex; justify-content:space-between; align-items:center; padding-top:8px; border-top:1px solid var(--border-subtle);">
+                                <a class="btn btn-sm btn-primary" href="@bm.Url" target="_blank" rel="noopener noreferrer">Open ↗</a>
+                                @if (Session.Permissions.IsAdmin || Session.Permissions.CanManageApps)
+                                {
+                                    <button class="btn btn-sm btn-danger" @onclick="() => DeleteBookmark(bm.Id)">Remove</button>
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
             </div>
         }
     }
@@ -525,6 +581,12 @@
                     <button class="btn btn-sm" disabled="@(_loadingEdit || _savingEdit)" @onclick="() => SaveEditAsync(dryRun: true)">
                         Validate YAML
                     </button>
+                    @if (!string.IsNullOrWhiteSpace(_editYaml))
+                    {
+                        <a class="btn btn-sm" href="@GetExportComposeDataUri()" download="@($"{_editApp.Name}-docker-compose.yml")" title="Download docker-compose.yml backup">
+                            ↓ Export YAML
+                        </a>
+                    }
                     <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--text-secondary); cursor:pointer;">
                         <input type="checkbox" @bind="_editCheckPortConflict" />
                         Check port conflicts
@@ -759,7 +821,49 @@
     </div>
 }
 
+@* Add Custom Web Link Modal *@
+@if (_showBookmarkModal)
+{
+    <div class="hex-overlay" @onclick="() => _showBookmarkModal = false">
+        <div class="hex-modal" style="max-width:460px;" @onclick:stopPropagation="true">
+            <div style="padding:22px 24px;">
+                <h3 style="margin:0 0 12px; font-size:16px;">Pin Custom Web Link</h3>
+                <div style="display:flex; flex-direction:column; gap:12px;">
+                    <div>
+                        <label class="hex-label">Title</label>
+                        <input class="hex-input" @bind="_bmTitle" @bind:event="oninput" placeholder="e.g. Router Admin or Proxmox" />
+                    </div>
+                    <div>
+                        <label class="hex-label">URL</label>
+                        <input class="hex-input mono" @bind="_bmUrl" @bind:event="oninput" placeholder="http://192.168.0.1" />
+                    </div>
+                    <div class="hex-grid-2">
+                        <div>
+                            <label class="hex-label">Category</label>
+                            <input class="hex-input" @bind="_bmCategory" placeholder="Network" />
+                        </div>
+                        <div>
+                            <label class="hex-label">Icon URL (optional)</label>
+                            <input class="hex-input mono" @bind="_bmIcon" placeholder="https://.../icon.png" />
+                        </div>
+                    </div>
+                </div>
+                <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:18px;">
+                    <button class="btn" @onclick="() => _showBookmarkModal = false">Cancel</button>
+                    <button class="btn btn-primary" @onclick="SaveBookmark">Pin Link</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
 @code {
+    private List<WebBookmark> _bookmarks = new();
+    private bool _showBookmarkModal;
+    private string _bmTitle = "";
+    private string _bmUrl = "http://";
+    private string _bmIcon = "";
+    private string _bmCategory = "External";
     [SupplyParameterFromQuery(Name = "edit")]
     public string? EditQuery { get; set; }
 
@@ -883,6 +987,7 @@
     {
         _statusFilter = Session.DefaultAppsFilter;
         if (!Session.IsAuthenticated) return;
+        _bookmarks = Bookmarks.GetAll(Session.IsDemoMode);
         await LoadInstalledAsync();
 
         if (!string.IsNullOrWhiteSpace(EditQuery))
@@ -1080,6 +1185,41 @@
         }
 
         _loadingEdit = false;
+    }
+
+    private string GetExportComposeDataUri()
+    {
+        var yaml = _editTab == "visual" && !string.IsNullOrWhiteSpace(_editYaml)
+            ? ComposeYamlHelper.ApplyToYaml(_editYaml, _editSettings)
+            : _editYaml;
+        var b64 = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(yaml ?? ""));
+        return $"data:text/yaml;base64,{b64}";
+    }
+
+    private void OpenAddBookmarkModal()
+    {
+        _bmTitle = "";
+        _bmUrl = "http://";
+        _bmIcon = "";
+        _bmCategory = "External";
+        _showBookmarkModal = true;
+    }
+
+    private void SaveBookmark()
+    {
+        var (ok, msg) = Bookmarks.Add(_bmTitle, _bmUrl, _bmIcon, _bmCategory);
+        _bannerMessage = msg;
+        if (ok)
+        {
+            _bookmarks = Bookmarks.GetAll(Session.IsDemoMode);
+            _showBookmarkModal = false;
+        }
+    }
+
+    private void DeleteBookmark(string id)
+    {
+        Bookmarks.Remove(id);
+        _bookmarks = Bookmarks.GetAll(Session.IsDemoMode);
     }
 
     private void CloseEditModal()

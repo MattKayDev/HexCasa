@@ -17,8 +17,14 @@
 <div style="display:flex; flex-direction:column; gap:18px;">
     <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px;">
         <div>
-            <h1 style="margin:0; font-size:21px; font-weight:700;">Host Terminal (SSH)</h1>
-            <p style="margin:4px 0 0; font-size:13px; color:var(--text-secondary);">Interactive Linux shell directly on your CasaOS server</p>
+            <h1 style="margin:0; font-size:21px; font-weight:700;">
+                @(string.IsNullOrWhiteSpace(ContainerQuery) ? "Host Terminal (SSH)" : $"Container Shell: {ContainerQuery}")
+            </h1>
+            <p style="margin:4px 0 0; font-size:13px; color:var(--text-secondary);">
+                @(string.IsNullOrWhiteSpace(ContainerQuery)
+                    ? "Interactive Linux shell directly on your CasaOS server"
+                    : $"Interactive shell inside Docker container '{ContainerQuery}' via docker exec")
+            </p>
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
             @if (Term.IsOpen)
@@ -141,6 +147,9 @@
         "uptime"
     ];
 
+    [SupplyParameterFromQuery(Name = "container")]
+    public string? ContainerQuery { get; set; }
+
     private string _host = "192.168.0.102";
     private int _port = 22;
     private string _user = "";
@@ -209,6 +218,17 @@
         {
             _statusMsg = msg;
             _statusError = true;
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(ContainerQuery))
+        {
+            var safeName = System.Text.RegularExpressions.Regex.Replace(ContainerQuery.Trim(), @"[^a-zA-Z0-9_.-]", "");
+            if (!string.IsNullOrWhiteSpace(safeName))
+            {
+                await Task.Delay(350);
+                await Term.SendLineAsync($"docker exec -it {safeName} sh -c 'command -v bash >/dev/null 2>&1 && exec bash || exec sh'");
+            }
         }
     }
 

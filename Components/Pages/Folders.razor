@@ -2,6 +2,7 @@
 @page "/folders"
 @inject CasaOsSessionState Session
 @inject ISystemBackend Api
+@inject StoragePoolService Pools
 @inject FileDownloadTokenStore DownloadTokens
 
 @if (!Session.Permissions.IsAdmin && !Session.Permissions.CanAccessShares)
@@ -137,6 +138,14 @@
             </div>
         </div>
 
+        @* Drag-and-Drop Upload Dropzone *@
+        <div style="position:relative; border:1.5px dashed var(--border-strong); border-radius:11px; padding:11px 16px; margin-bottom:14px; background:var(--bg-surface-2); display:flex; align-items:center; justify-content:space-between; gap:10px; font-size:12.5px; color:var(--text-secondary);">
+            <span>⬆ <strong>Drag &amp; drop files here</strong> (or click) to upload straight into <span class="mono">@_currentPath</span></span>
+            <span class="badge badge-muted">Up to 512 MB/file</span>
+            <InputFile OnChange="OnFilesSelectedAsync" multiple disabled="@_uploading"
+                       style="position:absolute; inset:0; opacity:0; cursor:pointer; width:100%; height:100%;" />
+        </div>
+
         @* Clipboard Bar (Copy / Cut across directories) *@
         @if (_clipboardPaths.Count > 0)
         {
@@ -161,6 +170,7 @@
                 <div style="display:flex; gap:8px; flex-wrap:wrap;">
                     <button class="btn btn-sm" @onclick='() => SetClipboard("copy", _selectedPaths)'>Copy</button>
                     <button class="btn btn-sm" @onclick='() => SetClipboard("move", _selectedPaths)'>Cut (Move)</button>
+                    <button class="btn btn-sm" disabled="@_busyOp" @onclick="CompressSelectedAsync">Zip (.zip)</button>
                     <button class="btn btn-sm btn-danger" @onclick="() => RequestDelete(_selectedPaths)">Delete</button>
                     <button class="btn btn-sm btn-ghost" @onclick="() => _selectedPaths.Clear()">Clear</button>
                 </div>
@@ -221,7 +231,13 @@
                                         {
                                             @if (IsPreviewable(entry.Name))
                                             {
-                                                <button class="btn btn-sm" title="Preview / Edit" @onclick="() => OpenPreviewAsync(entry)">@(IsImageFile(entry.Name) ? "View" : "Edit")</button>
+                                                <button class="btn btn-sm" title="Preview / Play / Edit" @onclick="() => OpenPreviewAsync(entry)">
+                                                    @(IsVideoFile(entry.Name) || IsAudioFile(entry.Name) ? "Play" : IsImageFile(entry.Name) ? "View" : "Edit")
+                                                </button>
+                                            }
+                                            @if (IsArchiveFile(entry.Name))
+                                            {
+                                                <button class="btn btn-sm" disabled="@_busyOp" title="Extract archive into current folder" @onclick="() => ExtractArchiveAsync(entry)">Extract</button>
                                             }
                                             <a class="btn btn-sm" href="@GetDownloadUrl(entry.Path, inline: false)" download="@entry.Name" title="Download">↓</a>
                                         }
@@ -385,6 +401,23 @@
                     <div style="text-align:center;">
                         <img src="@GetDownloadUrl(_previewEntry.Path, inline: true)" alt="@_previewEntry.Name"
                              style="max-width:100%; max-height:60vh; border-radius:10px; border:1px solid var(--border-subtle);" />
+                    </div>
+                }
+                else if (IsVideoFile(_previewEntry.Name))
+                {
+                    <div style="text-align:center;">
+                        <video controls autoplay style="max-width:100%; max-height:60vh; border-radius:10px; background:#000;">
+                            <source src="@GetDownloadUrl(_previewEntry.Path, inline: true)" />
+                        </video>
+                    </div>
+                }
+                else if (IsAudioFile(_previewEntry.Name))
+                {
+                    <div style="padding:28px 10px; text-align:center;">
+                        <div style="font-size:36px; margin-bottom:14px;">🎵</div>
+                        <audio controls autoplay style="width:100%; max-width:460px;">
+                            <source src="@GetDownloadUrl(_previewEntry.Path, inline: true)" />
+                        </audio>
                     </div>
                 }
                 else if (IsTextFile(_previewEntry.Name))
@@ -818,15 +851,50 @@
     private string GetServerHost() =>
         Uri.TryCreate(Session.ServerUrl, UriKind.Absolute, out var u) ? u.Host : "192.168.0.102";
 
+    private async Task CompressSelectedAsync()
+    {
+        if (_selectedPaths.Count == 0) return;
+        _busyOp = true;
+        var archiveName = _selectedPaths.Count == 1
+            ? Path.GetFileName(_selectedPaths.First().TrimEnd('/')) + ".zip"
+            : $"archive-{DateTime.Now:yyyyMMdd-HHmmss}.zip";
+        var (ok, msg) = await Pools.CompressPathsAsync(_currentPath, _selectedPaths, archiveName);
+        SetStatus(msg, !ok);
+        _selectedPaths.Clear();
+        _busyOp = false;
+        if (ok) await NavigateFolderAsync(_currentPath);
+    }
+
+    private async Task ExtractArchiveAsync(FileSystemEntry entry)
+    {
+        _busyOp = true;
+        var (ok, msg) = await Pools.ExtractArchiveAsync(entry.Path, _currentPath);
+        SetStatus(msg, !ok);
+        _busyOp = false;
+        if (ok) await NavigateFolderAsync(_currentPath);
+    }
+
     private static bool IsImageFile(string name) => Path.GetExtension(name).ToLowerInvariant() is
         ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".svg";
+
+    private static bool IsVideoFile(string name) => Path.GetExtension(name).ToLowerInvariant() is
+        ".mp4" or ".webm" or ".mov" or ".m4v";
+
+    private static bool IsAudioFile(string name) => Path.GetExtension(name).ToLowerInvariant() is
+        ".mp3" or ".wav" or ".ogg" or ".m4a" or ".flac";
+
+    private static bool IsArchiveFile(string name)
+    {
+        var lower = name.ToLowerInvariant();
+        return lower.EndsWith(".zip") || lower.EndsWith(".tar.gz") || lower.EndsWith(".tgz") || lower.EndsWith(".tar");
+    }
 
     private static bool IsTextFile(string name) => Path.GetExtension(name).ToLowerInvariant() is
         ".txt" or ".md" or ".yml" or ".yaml" or ".json" or ".conf" or ".cfg" or ".ini" or
         ".env" or ".sh" or ".log" or ".xml" or ".csv" or ".html" or ".css" or ".js" or ".ts" or
         ".py" or ".cs" or ".go" or ".toml" or ".dockerfile" or "";
 
-    private static bool IsPreviewable(string name) => IsImageFile(name) || IsTextFile(name);
+    private static bool IsPreviewable(string name) => IsImageFile(name) || IsVideoFile(name) || IsAudioFile(name) || IsTextFile(name);
 
     private static string GetEntryIcon(FileSystemEntry e)
     {
