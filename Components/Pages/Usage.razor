@@ -1,0 +1,329 @@
+@page "/usage"
+@inject CasaOsSessionState Session
+@inject CasaOsApiClient Api
+@implements IDisposable
+
+<div style="display:flex; flex-direction:column; gap:20px;">
+    @* Header + Refresh Rate Controls *@
+    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px;">
+        <div>
+            <h1 style="margin:0; font-size:21px; font-weight:700;">Real-Time App Usage</h1>
+            <p style="margin:4px 0 0; font-size:13px; color:var(--text-secondary);">
+                Live CPU, RAM, and AppData storage consumption per container • Updated <span class="mono">@_lastUpdated.ToString("HH:mm:ss")</span>
+            </p>
+        </div>
+
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <div style="display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:10px; background:var(--bg-surface); border:1px solid var(--border-subtle);">
+                <span style="font-size:12px; color:var(--text-secondary);">Refresh:</span>
+                <select class="hex-input" style="width:auto; padding:4px 8px; font-size:12.5px; border:none; background:transparent;"
+                        value="@Session.PollingIntervalSeconds" @onchange="OnRefreshRateChanged">
+                    <option value="2">2s (Fast)</option>
+                    <option value="3">3s (Default)</option>
+                    <option value="5">5s (Balanced)</option>
+                    <option value="10">10s (Light)</option>
+                    <option value="30">30s (Low Power)</option>
+                    <option value="0">Paused</option>
+                </select>
+            </div>
+
+            <button class="btn btn-sm" disabled="@_scanningStorage" @onclick="ScanAppStorageAsync">
+                @(_scanningStorage ? "Scanning Storage..." : "Scan App Storage")
+            </button>
+            <button class="btn btn-sm btn-primary" disabled="@_refreshing" @onclick="RefreshUsageAsync">
+                @(_refreshing ? "Updating..." : "Refresh Now")
+            </button>
+        </div>
+    </div>
+
+    @* Summary KPI Strip *@
+    <div class="hex-grid-3">
+        <div class="hex-card">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+                <span class="kpi-label">Total Container CPU</span>
+                <span class="badge badge-purple mono">@_items.Count apps</span>
+            </div>
+            <div class="kpi-value" style="margin-top:8px;">@($"{TotalCpu:0.1}%")</div>
+            <div class="kpi-sub">Host CPU: @($"{_hostUtil.Cpu.Percent:0.1}%") (@(_hostUtil.Cpu.Cores > 0 ? $"{_hostUtil.Cpu.Cores} cores" : "host"))</div>
+        </div>
+
+        <div class="hex-card">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+                <span class="kpi-label">Total Container RAM</span>
+                <span class="badge badge-blue mono">@FormatHelpers.FormatBytes(_hostUtil.Mem.Total) host</span>
+            </div>
+            <div class="kpi-value" style="margin-top:8px;">@FormatHelpers.FormatBytes(TotalRam)</div>
+            <div class="kpi-sub">
+                @(_hostUtil.Mem.Total > 0 ? $"{Math.Round((double)TotalRam / _hostUtil.Mem.Total * 100, 1)}% of host RAM" : "Live container RSS")
+            </div>
+        </div>
+
+        <div class="hex-card">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+                <span class="kpi-label">Measured AppData Storage</span>
+                <span class="badge badge-green">On-Demand</span>
+            </div>
+            <div class="kpi-value" style="margin-top:8px;">@(AnyStorageMeasured ? FormatHelpers.FormatBytes(TotalStorage) : "—")</div>
+            <div class="kpi-sub">@(AnyStorageMeasured ? "Across /DATA/AppData/*" : "Click 'Scan App Storage' to measure")</div>
+        </div>
+    </div>
+
+    @* Sort & Search Bar *@
+    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+        <div class="tabs">
+            <button class="tab-btn @(_sortBy == "ram" ? "active" : "")" @onclick='() => _sortBy = "ram"'>Sort: RAM</button>
+            <button class="tab-btn @(_sortBy == "cpu" ? "active" : "")" @onclick='() => _sortBy = "cpu"'>Sort: CPU</button>
+            <button class="tab-btn @(_sortBy == "storage" ? "active" : "")" @onclick='() => _sortBy = "storage"'>Sort: Storage</button>
+            <button class="tab-btn @(_sortBy == "name" ? "active" : "")" @onclick='() => _sortBy = "name"'>Sort: Name</button>
+        </div>
+
+        <input class="hex-input" style="width:240px;" placeholder="Filter apps..." @bind="_search" @bind:event="oninput" />
+    </div>
+
+    @* Per-App Usage Breakdown *@
+    <div class="hex-card" style="padding:0; overflow:hidden;">
+        @if (SortedItems.Count == 0)
+        {
+            <div style="padding:36px 20px; text-align:center; color:var(--text-secondary); font-size:13.5px;">
+                No running containers reported by CasaOS <span class="mono">/v1/container/usage</span>.
+            </div>
+        }
+        else
+        {
+            <div style="overflow-x:auto;">
+                <table class="hex-table">
+                    <thead>
+                        <tr>
+                            <th>Application</th>
+                            <th style="min-width:160px;">RAM Usage</th>
+                            <th style="min-width:140px;">CPU Load</th>
+                            <th>AppData Storage</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var app in SortedItems)
+                        {
+                            var hostRamPct = _hostUtil.Mem.Total > 0
+                                ? Math.Round((double)app.MemoryUsedBytes / _hostUtil.Mem.Total * 100, 1)
+                                : app.MemoryPercent;
+                            <tr>
+                                <td>
+                                    <div style="display:flex; align-items:center; gap:10px;">
+                                        <div class="app-icon-box" style="width:34px; height:34px; border-radius:9px;">
+                                            @if (!string.IsNullOrWhiteSpace(app.Icon))
+                                            {
+                                                <img src="@app.Icon" alt="@app.Title" />
+                                            }
+                                            else
+                                            {
+                                                <span style="font-size:13px; font-weight:700; color:var(--accent-bright);">@app.Title[..1].ToUpperInvariant()</span>
+                                            }
+                                        </div>
+                                        <div>
+                                            <div style="font-weight:600; font-size:13.5px;">@app.Title</div>
+                                            <div class="mono" style="font-size:11px; color:var(--text-muted);">@app.Name</div>
+                                        </div>
+                                    </div>
+                                </td>
+
+                                <td>
+                                    <div style="display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:5px;" class="mono">
+                                        <strong>@FormatHelpers.FormatBytes(app.MemoryUsedBytes)</strong>
+                                        <span style="color:var(--text-muted);">@($"{hostRamPct:0.1}%")</span>
+                                    </div>
+                                    <div class="hex-bar-track" style="height:6px;">
+                                        <div class="hex-bar-fill @(hostRamPct >= 50 ? "danger" : hostRamPct >= 25 ? "warn" : "")"
+                                             style="width:@(Math.Clamp(hostRamPct, 0, 100).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture))%"></div>
+                                    </div>
+                                </td>
+
+                                <td>
+                                    <div style="display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:5px;" class="mono">
+                                        <strong>@($"{app.CpuPercent:0.1}%")</strong>
+                                    </div>
+                                    <div class="hex-bar-track" style="height:6px;">
+                                        <div class="hex-bar-fill @(app.CpuPercent >= 75 ? "danger" : app.CpuPercent >= 40 ? "warn" : "")"
+                                             style="width:@(Math.Clamp(app.CpuPercent, 0, 100).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture))%"></div>
+                                    </div>
+                                </td>
+
+                                <td class="mono" style="font-size:12.5px;">
+                                    @if (app.StorageMeasured)
+                                    {
+                                        <span>@FormatHelpers.FormatBytes(app.StorageBytes)</span>
+                                    }
+                                    else
+                                    {
+                                        <button class="btn btn-sm" @onclick="() => MeasureSingleAppStorageAsync(app)">Measure</button>
+                                    }
+                                </td>
+
+                                <td>
+                                    <div style="display:flex; gap:6px;">
+                                        <button class="btn btn-sm" disabled="@(_busyApp == app.Name)" @onclick='() => AppActionAsync(app.Name, "restart")'>Restart</button>
+                                        <button class="btn btn-sm btn-danger" disabled="@(_busyApp == app.Name)" @onclick='() => AppActionAsync(app.Name, "stop")'>Stop</button>
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "sort")]
+    public string? SortQuery { get; set; }
+
+    private string _sortBy = "ram";
+    private string _search = "";
+    private List<AppResourceUsage> _items = new();
+    private SystemUtilization _hostUtil = new();
+    private DateTime _lastUpdated = DateTime.Now;
+    private bool _refreshing;
+    private bool _scanningStorage;
+    private string? _busyApp;
+    private readonly Dictionary<string, ulong> _storageCache = new(StringComparer.OrdinalIgnoreCase);
+    private CancellationTokenSource? _pollCts;
+
+    private double TotalCpu => _items.Sum(i => i.CpuPercent);
+    private ulong TotalRam => _items.Aggregate(0UL, (acc, i) => acc + i.MemoryUsedBytes);
+    private ulong TotalStorage => _items.Where(i => i.StorageMeasured).Aggregate(0UL, (acc, i) => acc + i.StorageBytes);
+    private bool AnyStorageMeasured => _items.Any(i => i.StorageMeasured);
+
+    private List<AppResourceUsage> SortedItems
+    {
+        get
+        {
+            var filtered = _items.Where(i =>
+                string.IsNullOrWhiteSpace(_search) ||
+                i.Title.Contains(_search, StringComparison.OrdinalIgnoreCase) ||
+                i.Name.Contains(_search, StringComparison.OrdinalIgnoreCase));
+
+            return _sortBy switch
+            {
+                "cpu" => filtered.OrderByDescending(i => i.CpuPercent).ThenByDescending(i => i.MemoryUsedBytes).ToList(),
+                "storage" => filtered.OrderByDescending(i => i.StorageBytes).ThenByDescending(i => i.MemoryUsedBytes).ToList(),
+                "name" => filtered.OrderBy(i => i.Title).ToList(),
+                _ => filtered.OrderByDescending(i => i.MemoryUsedBytes).ThenByDescending(i => i.CpuPercent).ToList()
+            };
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!string.IsNullOrWhiteSpace(SortQuery))
+        {
+            var q = SortQuery.ToLowerInvariant();
+            if (q is "ram" or "cpu" or "storage" or "name") _sortBy = q;
+        }
+
+        if (!Session.IsAuthenticated) return;
+        await RefreshUsageAsync();
+        StartPollingLoop();
+    }
+
+    private void StartPollingLoop()
+    {
+        _pollCts?.Cancel();
+        _pollCts?.Dispose();
+        _pollCts = null;
+
+        if (Session.PollingIntervalSeconds <= 0) return;
+
+        _pollCts = new CancellationTokenSource();
+        var ct = _pollCts.Token;
+        var interval = Math.Max(2, Session.PollingIntervalSeconds);
+
+        _ = Task.Run(async () =>
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(interval));
+            try
+            {
+                while (await timer.WaitForNextTickAsync(ct))
+                {
+                    if (!Session.IsAuthenticated) break;
+                    await InvokeAsync(async () =>
+                    {
+                        await RefreshUsageAsync();
+                        StateHasChanged();
+                    });
+                }
+            }
+            catch (OperationCanceledException) { }
+        }, ct);
+    }
+
+    private async Task OnRefreshRateChanged(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var sec))
+        {
+            await Session.SetPollingIntervalAsync(sec);
+            StartPollingLoop();
+        }
+    }
+
+    private async Task RefreshUsageAsync()
+    {
+        _refreshing = true;
+        var usageTask = Api.GetContainerUsageAsync();
+        var utilTask = Api.GetUtilizationAsync();
+        await Task.WhenAll(usageTask, utilTask);
+
+        _hostUtil = utilTask.Result;
+        var fresh = usageTask.Result;
+        foreach (var item in fresh)
+        {
+            if (_storageCache.TryGetValue(item.Name, out var cachedBytes))
+            {
+                item.StorageBytes = cachedBytes;
+                item.StorageMeasured = true;
+            }
+        }
+
+        _items = fresh;
+        _lastUpdated = DateTime.Now;
+        _refreshing = false;
+    }
+
+    private async Task ScanAppStorageAsync()
+    {
+        _scanningStorage = true;
+        StateHasChanged();
+        foreach (var app in _items)
+        {
+            var bytes = await Api.GetFolderSizeAsync($"/DATA/AppData/{app.Name}");
+            _storageCache[app.Name] = bytes;
+            app.StorageBytes = bytes;
+            app.StorageMeasured = true;
+            StateHasChanged();
+        }
+        _scanningStorage = false;
+    }
+
+    private async Task MeasureSingleAppStorageAsync(AppResourceUsage app)
+    {
+        var bytes = await Api.GetFolderSizeAsync($"/DATA/AppData/{app.Name}");
+        _storageCache[app.Name] = bytes;
+        app.StorageBytes = bytes;
+        app.StorageMeasured = true;
+    }
+
+    private async Task AppActionAsync(string name, string action)
+    {
+        _busyApp = name;
+        StateHasChanged();
+        await Api.SetAppStatusAsync(name, action);
+        await RefreshUsageAsync();
+        _busyApp = null;
+    }
+
+    public void Dispose()
+    {
+        _pollCts?.Cancel();
+        _pollCts?.Dispose();
+    }
+}

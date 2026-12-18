@@ -78,7 +78,7 @@
             <div class="@(visibleKpiCount == 1 ? "" : visibleKpiCount == 2 ? "hex-grid-2" : visibleKpiCount == 3 ? "hex-grid-3" : "hex-grid-4")">
                 @if (prefs.ShowCpuKpi)
                 {
-                    <div class="hex-card" style="display:flex; align-items:center; gap:16px;">
+                    <a href="/usage?sort=cpu" class="hex-card hex-card-interactive" style="display:flex; align-items:center; gap:16px;">
                         <div class="hex-ring-wrap">
                             <svg class="hex-ring-svg" viewBox="0 0 82 82">
                                 <circle class="hex-ring-track" cx="41" cy="41" r="34"></circle>
@@ -93,15 +93,15 @@
                             <div class="kpi-label">CPU Usage</div>
                             <div style="font-weight:600; font-size:14px; margin-top:3px;">@(_util.Cpu.Cores > 0 ? $"{_util.Cpu.Cores} Cores" : "Host CPU")</div>
                             <div class="kpi-sub">
-                                @(_util.Cpu.Temperature > 0 ? $"{_util.Cpu.Temperature:0.#}°C" : "Healthy")
+                                @(_util.Cpu.Temperature > 0 ? $"{_util.Cpu.Temperature:0.#}°C • Per-app →" : "Per-app →")
                             </div>
                         </div>
-                    </div>
+                    </a>
                 }
 
                 @if (prefs.ShowMemoryKpi)
                 {
-                    <div class="hex-card" style="display:flex; align-items:center; gap:16px;">
+                    <a href="/usage?sort=ram" class="hex-card hex-card-interactive" style="display:flex; align-items:center; gap:16px;">
                         <div class="hex-ring-wrap">
                             <svg class="hex-ring-svg" viewBox="0 0 82 82">
                                 <circle class="hex-ring-track" cx="41" cy="41" r="34"></circle>
@@ -115,14 +115,14 @@
                         <div style="min-width:0;">
                             <div class="kpi-label">Memory</div>
                             <div style="font-weight:600; font-size:14px; margin-top:3px;" class="mono">@FormatHelpers.FormatBytes(_util.Mem.Used)</div>
-                            <div class="kpi-sub">of @FormatHelpers.FormatBytes(_util.Mem.Total)</div>
+                            <div class="kpi-sub">of @FormatHelpers.FormatBytes(_util.Mem.Total) • Per-app →</div>
                         </div>
-                    </div>
+                    </a>
                 }
 
                 @if (prefs.ShowStorageKpi)
                 {
-                    <div class="hex-card" style="display:flex; align-items:center; gap:16px;">
+                    <a href="/usage?sort=storage" class="hex-card hex-card-interactive" style="display:flex; align-items:center; gap:16px;">
                         <div class="hex-ring-wrap">
                             <svg class="hex-ring-svg" viewBox="0 0 82 82">
                                 <circle class="hex-ring-track" cx="41" cy="41" r="34"></circle>
@@ -136,9 +136,9 @@
                         <div style="min-width:0;">
                             <div class="kpi-label">Storage</div>
                             <div style="font-weight:600; font-size:14px; margin-top:3px;" class="mono">@FormatHelpers.FormatBytes(TotalStorageUsed)</div>
-                            <div class="kpi-sub">of @FormatHelpers.FormatBytes(TotalStorageSize)</div>
+                            <div class="kpi-sub">of @FormatHelpers.FormatBytes(TotalStorageSize) • Per-app →</div>
                         </div>
-                    </div>
+                    </a>
                 }
 
                 @if (prefs.ShowNetworkKpi)
