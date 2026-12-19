@@ -1,0 +1,46 @@
+name: Feature Request
+description: Suggest a new feature, improvement, or integration for HexCasa
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: Have an idea to make HexCasa even better? Share it below!
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Dashboard / Command Deck
+        - Apps & App Center
+        - Storage, Pools (MergerFS / ZFS) & Drive Control
+        - File Manager & SMB Shares
+        - Remote Access & Multi-User Permissions
+        - Terminal / SSH
+        - Mobile App (iOS / Android)
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem or use case does this solve?
+      placeholder: e.g. I want to receive a Discord alert whenever one of my drives goes over 50°C...
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Describe your ideal solution
+      placeholder: How should it look or work in HexCasa?
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional Context (optional)
+      placeholder: Any screenshots, links, or examples from other NAS tools.
