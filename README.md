@@ -2,7 +2,9 @@
 
 A **HexOS-inspired Command Deck Web UI** built in **Blazor (.NET 10)** that runs cleanly on top of your existing **CasaOS** setup — keeping CasaOS untouched underneath.
 
-**Live Interactive Demo:** [https://mattkaydev.github.io/HexCasa/](https://mattkaydev.github.io/HexCasa/)
+**Website & Live Interactive Demo:** [https://hexcasa.mattkaydev.com](https://hexcasa.mattkaydev.com)
+
+![HexCasa Walkthrough Demo](docs/screenshots/hexcasa-demo.gif)
 
 ---
 
