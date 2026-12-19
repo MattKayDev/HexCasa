@@ -1,7 +1,7 @@
 blank_issues_enabled: true
 contact_links:
   - name: HexCasa Website & Live Demo
-    url: https://hexcasa.mattkaydev.com
+    url: https://mattkaydev.com/hexcasa
     about: Explore features, installation options, and the interactive demo.
   - name: Latest Releases
     url: https://github.com/MattKayDev/HexCasa/releases
