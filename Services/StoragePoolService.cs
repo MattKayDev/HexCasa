@@ -65,6 +65,22 @@ public class StoragePoolService
     private static readonly Regex SafeNameRegex = new(@"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$", RegexOptions.Compiled);
     private static readonly Regex SafePathRegex = new(@"^/[a-zA-Z0-9._/\- ]+$", RegexOptions.Compiled);
     private static readonly Regex SafeDevRegex = new(@"^/dev/[a-zA-Z0-9._/\-]+$", RegexOptions.Compiled);
+    private static readonly Regex SafeByIdRegex = new(@"^[a-zA-Z0-9._:@+-]{1,255}$", RegexOptions.Compiled);
+    private static readonly Regex SafeUuidRegex = new(@"^[a-zA-Z0-9-]{4,64}$", RegexOptions.Compiled);
+    private static readonly HashSet<string> AllowedFsTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "cifs", "nfs", "ext4", "xfs", "btrfs", "ntfs", "exfat", "auto"
+    };
+
+    private static bool IsSafePath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        if (!SafePathRegex.IsMatch(path)) return false;
+        return !path.Split('/', StringSplitOptions.RemoveEmptyEntries).Contains("..");
+    }
+
+    private static string ShellQuote(string value) =>
+        "'" + value.Replace("'", "'\\''") + "'";
 
     private readonly SshDriveControlService _ssh;
     private readonly CasaOsSessionState _session;
@@ -119,11 +135,12 @@ public class StoragePoolService
                 var cols = line.Split('\t');
                 if (cols.Length < 6) continue;
                 var poolName = cols[0].Trim();
+                if (!SafeNameRegex.IsMatch(poolName)) continue;
                 ulong.TryParse(cols[1], out var sz);
                 ulong.TryParse(cols[2], out var alloc);
                 ulong.TryParse(cols[3], out var free);
                 double.TryParse(cols[4].TrimEnd('%'), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var cap);
-                var (_, mpOut, _) = await _ssh.RunSudoCommandAsync($"zfs get -H -o value mountpoint '{poolName}' 2>/dev/null || true");
+                var (_, mpOut, _) = await _ssh.RunSudoCommandAsync($"zfs get -H -o value mountpoint {ShellQuote(poolName)} 2>/dev/null || true");
                 overview.ZfsPools.Add(new ZfsPoolInfo
                 {
                     Name = poolName,
@@ -174,7 +191,7 @@ public class StoragePoolService
 
         var cleanSources = sourceDirs
             .Select(s => s.Trim().TrimEnd('/'))
-            .Where(s => !string.IsNullOrWhiteSpace(s) && SafePathRegex.IsMatch(s))
+            .Where(IsSafePath)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
@@ -200,10 +217,11 @@ public class StoragePoolService
             var fstabLine = $"{branchesSpec} {mountPoint} fuse.mergerfs {opts},nofail 0 0";
             var block = $"# {marker}-START\n{fstabLine}\n# {marker}-END\n";
             var b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(block));
-            var (okFstab, _, errFstab) = await _ssh.RunSudoCommandAsync(
-                $"bash -c \"cp -n /etc/fstab /etc/fstab.hexcasa.bak 2>/dev/null || true; " +
-                $"sed -i '/# {marker}-START/,/# {marker}-END/d' /etc/fstab; " +
-                $"echo '{b64}' | base64 -d >> /etc/fstab\"");
+            var fstabScript =
+                "cp -n /etc/fstab /etc/fstab.hexcasa.bak 2>/dev/null || true\n" +
+                $"sed -i '/# {marker}-START/,/# {marker}-END/d' /etc/fstab\n" +
+                $"printf '%s' '{b64}' | base64 -d >> /etc/fstab\n";
+            var (okFstab, _, errFstab) = await _ssh.RunSudoScriptAsync(fstabScript);
             if (!okFstab)
                 return (true, $"Pool mounted at {mountPoint}, but /etc/fstab update failed: {errFstab}");
         }
@@ -214,15 +232,16 @@ public class StoragePoolService
 
     public async Task<(bool Ok, string Message)> RemoveMergerFsPoolAsync(string mountPoint)
     {
-        if (!SafePathRegex.IsMatch(mountPoint)) return (false, "Invalid mount point.");
+        if (!IsSafePath(mountPoint)) return (false, "Invalid mount point.");
         var poolName = Path.GetFileName(mountPoint.TrimEnd('/'));
 
         if (!_ssh.IsConnected) return (false, "Connect the SSH Bridge first.");
 
         var marker = $"HEXCASA-MERGERFS-{Regex.Replace(poolName, @"[^a-zA-Z0-9_-]", "")}";
-        var (ok, _, err) = await _ssh.RunSudoCommandAsync(
-            $"bash -c \"umount '{mountPoint}' || umount -l '{mountPoint}'; " +
-            $"sed -i '/# {marker}-START/,/# {marker}-END/d' /etc/fstab || true\"");
+        var script =
+            $"umount {ShellQuote(mountPoint)} || umount -l {ShellQuote(mountPoint)}\n" +
+            $"sed -i '/# {marker}-START/,/# {marker}-END/d' /etc/fstab || true\n";
+        var (ok, _, err) = await _ssh.RunSudoScriptAsync(script);
         return ok
             ? (true, $"Unmounted MergerFS pool {mountPoint} and removed from /etc/fstab. Underlying drives remain untouched.")
             : (false, $"Failed to remove MergerFS pool: {err}");
@@ -260,15 +279,16 @@ public class StoragePoolService
             var devName = Path.GetFileName(dev.Trim());
             var (_, byIdOut, _) = await _ssh.RunSudoCommandAsync(
                 $"ls -l /dev/disk/by-id/ 2>/dev/null | grep -E '/{devName}$' | grep -v 'wwn-' | head -n 1 | awk '{{print $9}}' || true");
-            resolvedDevs.Add(!string.IsNullOrWhiteSpace(byIdOut) ? $"/dev/disk/by-id/{byIdOut.Trim()}" : dev.Trim());
+            var byIdCandidate = byIdOut.Trim();
+            resolvedDevs.Add(SafeByIdRegex.IsMatch(byIdCandidate) ? $"/dev/disk/by-id/{byIdCandidate}" : dev.Trim());
         }
 
         var vdevType = layout is "mirror" or "raidz" or "raidz2" ? layout + " " : "";
         var comp = compression is "lz4" or "zstd" or "off" ? compression : "lz4";
         var atime = atimeOff ? "off" : "on";
-        var devArgs = string.Join(" ", resolvedDevs.Select(d => $"'{d}'"));
+        var devArgs = string.Join(" ", resolvedDevs.Select(ShellQuote));
 
-        var cmd = $"zpool create -f -o ashift=12 -O compression={comp} -O atime={atime} -m '{mountPoint}' '{poolName}' {vdevType}{devArgs}";
+        var cmd = $"zpool create -f -o ashift=12 -O compression={comp} -O atime={atime} -m {ShellQuote(mountPoint)} {ShellQuote(poolName)} {vdevType}{devArgs}";
         var (ok, _, err) = await _ssh.RunSudoCommandAsync(cmd);
         if (ok)
         {
@@ -308,27 +328,32 @@ public class StoragePoolService
         bool persistInFstab = true)
     {
         mountPoint = mountPoint.Trim().TrimEnd('/');
-        if (!SafePathRegex.IsMatch(mountPoint)) return (false, "Invalid mount point path.");
+        if (!IsSafePath(mountPoint)) return (false, "Invalid mount point path.");
         if (!SafeDevRegex.IsMatch(part.DevicePath)) return (false, "Invalid device path.");
 
         if (!_ssh.IsConnected) return (false, "Connect the SSH Bridge first.");
 
-        var sourceSpec = !string.IsNullOrWhiteSpace(part.Uuid) ? $"UUID={part.Uuid}" : part.DevicePath;
-        var fsType = string.IsNullOrWhiteSpace(part.FsType) ? "auto" : part.FsType;
-        var (okMount, _, errMount) = await _ssh.RunSudoCommandAsync($"mkdir -p '{mountPoint}' && mount '{part.DevicePath}' '{mountPoint}'");
+        var uuid = (part.Uuid ?? string.Empty).Trim();
+        var sourceSpec = SafeUuidRegex.IsMatch(uuid) ? $"UUID={uuid}" : part.DevicePath.Trim();
+        var fsType = string.IsNullOrWhiteSpace(part.FsType) ? "auto" : part.FsType.Trim().ToLowerInvariant();
+        if (!AllowedFsTypes.Contains(fsType))
+            return (false, $"Unsupported filesystem type '{fsType}'.");
+
+        var (okMount, _, errMount) = await _ssh.RunSudoCommandAsync($"mkdir -p {ShellQuote(mountPoint)} && mount {ShellQuote(part.DevicePath)} {ShellQuote(mountPoint)}");
         if (!okMount)
             return (false, $"Could not mount {part.DevicePath}: {errMount}");
 
         if (persistInFstab)
         {
             var marker = $"HEXCASA-IMPORT-{Regex.Replace(Path.GetFileName(mountPoint), @"[^a-zA-Z0-9_-]", "")}";
-            var fstabLine = $"{sourceSpec} {mountPoint} {fsType} defaults,nofail 0 2";
+            var fstabLine = $"{sourceSpec} {mountPoint.Replace(" ", "\\040")} {fsType} defaults,nofail 0 2";
             var block = $"# {marker}-START\n{fstabLine}\n# {marker}-END\n";
             var b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(block));
-            await _ssh.RunSudoCommandAsync(
-                $"bash -c \"cp -n /etc/fstab /etc/fstab.hexcasa.bak 2>/dev/null || true; " +
-                $"sed -i '/# {marker}-START/,/# {marker}-END/d' /etc/fstab; " +
-                $"echo '{b64}' | base64 -d >> /etc/fstab\"");
+            var fstabScript =
+                "cp -n /etc/fstab /etc/fstab.hexcasa.bak 2>/dev/null || true\n" +
+                $"sed -i '/# {marker}-START/,/# {marker}-END/d' /etc/fstab\n" +
+                $"printf '%s' '{b64}' | base64 -d >> /etc/fstab\n";
+            await _ssh.RunSudoScriptAsync(fstabScript);
         }
 
         _session.AddNotification("Disk Imported", $"Imported {part.DevicePath} ({fsType}) to {mountPoint}.", "success");
@@ -341,10 +366,10 @@ public class StoragePoolService
 
         if (!_ssh.IsConnected) return (false, "Connect the SSH Bridge first.");
 
-        var altArg = !string.IsNullOrWhiteSpace(mountRoot) && SafePathRegex.IsMatch(mountRoot.Trim())
-            ? $"-R '{mountRoot.Trim()}' "
+        var altArg = !string.IsNullOrWhiteSpace(mountRoot) && IsSafePath(mountRoot.Trim())
+            ? $"-R {ShellQuote(mountRoot.Trim())} "
             : "";
-        var (ok, _, err) = await _ssh.RunSudoCommandAsync($"zpool import -f {altArg}'{poolName}'");
+        var (ok, _, err) = await _ssh.RunSudoCommandAsync($"zpool import -f {altArg}{ShellQuote(poolName)}");
         if (ok)
         {
             _session.AddNotification("ZFS Pool Imported", $"Imported ZFS pool '{poolName}'.", "success");
@@ -388,32 +413,33 @@ public class StoragePoolService
             : $"mkfs.ext4 -F -L '{cleanLabel}' '{partPath}'";
 
         var script =
-            $"wipefs -a '{devicePath}' && " +
-            $"parted -s '{devicePath}' mklabel gpt mkpart primary 0% 100% && " +
-            $"partprobe '{devicePath}' && sleep 2 && " +
-            $"{mkfsCmd}";
+            $"wipefs -a {ShellQuote(devicePath)} && " +
+            $"parted -s {ShellQuote(devicePath)} mklabel gpt mkpart primary 0% 100% && " +
+            $"partprobe {ShellQuote(devicePath)} && sleep 2 && " +
+            $"{mkfsCmd}\n";
 
-        var (okFmt, _, errFmt) = await _ssh.RunSudoCommandAsync($"bash -c \"{script}\"");
+        var (okFmt, _, errFmt) = await _ssh.RunSudoScriptAsync(script);
         if (!okFmt)
             return (false, $"Format failed: {errFmt}");
 
         if (!mountAndPersist)
             return (true, $"Formatted {partPath} as {cleanFs} (label: {cleanLabel}).");
 
-        var (_, uuidOut, _) = await _ssh.RunSudoCommandAsync($"blkid -s UUID -o value '{partPath}' 2>/dev/null || true");
+        var (_, uuidOut, _) = await _ssh.RunSudoCommandAsync($"blkid -s UUID -o value {ShellQuote(partPath)} 2>/dev/null || true");
         var uuid = uuidOut.Trim();
-        var (okMnt, _, errMnt) = await _ssh.RunSudoCommandAsync($"mkdir -p '{mountPoint}' && mount '{partPath}' '{mountPoint}'");
+        var (okMnt, _, errMnt) = await _ssh.RunSudoCommandAsync($"mkdir -p {ShellQuote(mountPoint)} && mount {ShellQuote(partPath)} {ShellQuote(mountPoint)}");
         if (!okMnt)
             return (true, $"Formatted {partPath} as {cleanFs}, but mount failed: {errMnt}");
 
-        var sourceSpec = !string.IsNullOrWhiteSpace(uuid) ? $"UUID={uuid}" : partPath;
+        var sourceSpec = SafeUuidRegex.IsMatch(uuid) ? $"UUID={uuid}" : partPath;
         var marker = $"HEXCASA-DISK-{cleanLabel}";
         var block = $"# {marker}-START\n{sourceSpec} {mountPoint} {cleanFs} defaults,nofail 0 2\n# {marker}-END\n";
         var b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(block));
-        await _ssh.RunSudoCommandAsync(
-            $"bash -c \"cp -n /etc/fstab /etc/fstab.hexcasa.bak 2>/dev/null || true; " +
-            $"sed -i '/# {marker}-START/,/# {marker}-END/d' /etc/fstab; " +
-            $"echo '{b64}' | base64 -d >> /etc/fstab\"");
+        var fstabScript =
+            "cp -n /etc/fstab /etc/fstab.hexcasa.bak 2>/dev/null || true\n" +
+            $"sed -i '/# {marker}-START/,/# {marker}-END/d' /etc/fstab\n" +
+            $"printf '%s' '{b64}' | base64 -d >> /etc/fstab\n";
+        await _ssh.RunSudoScriptAsync(fstabScript);
 
         _session.AddNotification("Disk Formatted", $"Formatted {partPath} ({cleanFs}) and mounted at {mountPoint}.", "success");
         return (true, $"Formatted {partPath} as {cleanFs}, mounted at {mountPoint}, and persisted in /etc/fstab.");
@@ -421,58 +447,69 @@ public class StoragePoolService
 
     public async Task<(bool Ok, string Message)> CompressPathsAsync(string baseDir, IEnumerable<string> fullPaths, string archiveName)
     {
-        var list = fullPaths.Where(p => SafePathRegex.IsMatch(p)).Distinct().ToList();
+        if (!IsSafePath(baseDir))
+            return (false, "Invalid base directory path.");
+
+        var list = fullPaths.Where(IsSafePath).Distinct().ToList();
         if (list.Count == 0) return (false, "No items selected to compress.");
         var cleanName = Regex.Replace(archiveName.Trim(), @"[^a-zA-Z0-9._-]", "_");
         if (!cleanName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) cleanName += ".zip";
 
         if (!_ssh.IsConnected) return (false, "Connect the SSH Bridge (Storage → Enable Drive Control) to compress archives on the host.");
 
-        var relNames = list.Select(p => Path.GetFileName(p.TrimEnd('/'))).Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
-        var args = string.Join(" ", relNames.Select(n => $"'{n.Replace("'", "'\\''")}'"));
-        var safeDir = baseDir.Replace("'", "'\\''");
-        var safeZip = cleanName.Replace("'", "'\\''");
+        var relNames = list
+            .Select(p => Path.GetFileName(p.TrimEnd('/')))
+            .Where(n => !string.IsNullOrWhiteSpace(n) && n != "." && n != "..")
+            .ToList();
+        if (relNames.Count == 0) return (false, "No valid items selected to compress.");
 
-        var cmd = $"bash -c \"command -v zip >/dev/null 2>&1 || (DEBIAN_FRONTEND=noninteractive apt-get update -qq && apt-get install -y -qq zip); cd '{safeDir}' && zip -r '{safeZip}' {args}\"";
-        var (ok, _, err) = await _ssh.RunSudoCommandAsync(cmd);
+        var args = string.Join(" ", relNames.Select(ShellQuote));
+        var script =
+            "command -v zip >/dev/null 2>&1 || (DEBIAN_FRONTEND=noninteractive apt-get update -qq && apt-get install -y -qq zip)\n" +
+            $"cd {ShellQuote(baseDir)} && zip -r -- {ShellQuote(cleanName)} {args}\n";
+
+        var (ok, _, err) = await _ssh.RunSudoScriptAsync(script);
         return ok ? (true, $"Created {cleanName}.") : (false, $"Compress failed: {err}");
     }
 
     public async Task<(bool Ok, string Message)> ExtractArchiveAsync(string archivePath, string destDir)
     {
-        if (!SafePathRegex.IsMatch(archivePath) || !SafePathRegex.IsMatch(destDir))
+        if (!IsSafePath(archivePath) || !IsSafePath(destDir))
             return (false, "Invalid archive or destination path.");
 
         var fileName = Path.GetFileName(archivePath);
         if (!_ssh.IsConnected) return (false, "Connect the SSH Bridge (Storage → Enable Drive Control) to extract archives on the host.");
 
-        var safeArc = archivePath.Replace("'", "'\\''");
-        var safeDest = destDir.Replace("'", "'\\''");
-        string cmd;
+        var safeArc = ShellQuote(archivePath);
+        var safeDest = ShellQuote(destDir);
+        (bool ok, string _, string err) result;
         if (fileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
         {
-            cmd = $"bash -c \"command -v unzip >/dev/null 2>&1 || (DEBIAN_FRONTEND=noninteractive apt-get update -qq && apt-get install -y -qq unzip); unzip -o '{safeArc}' -d '{safeDest}'\"";
+            var script =
+                "command -v unzip >/dev/null 2>&1 || (DEBIAN_FRONTEND=noninteractive apt-get update -qq && apt-get install -y -qq unzip)\n" +
+                $"unzip -o {safeArc} -d {safeDest}\n";
+            result = await _ssh.RunSudoScriptAsync(script);
         }
         else if (fileName.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase) || fileName.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase))
         {
-            cmd = $"tar -xzf '{safeArc}' -C '{safeDest}'";
+            result = await _ssh.RunSudoCommandAsync($"tar -xzf {safeArc} -C {safeDest}");
         }
         else if (fileName.EndsWith(".tar", StringComparison.OrdinalIgnoreCase))
         {
-            cmd = $"tar -xf '{safeArc}' -C '{safeDest}'";
+            result = await _ssh.RunSudoCommandAsync($"tar -xf {safeArc} -C {safeDest}");
         }
         else
         {
             return (false, "Supported archive formats: .zip, .tar.gz, .tgz, .tar");
         }
 
-        var (ok, _, err) = await _ssh.RunSudoCommandAsync(cmd);
-        return ok ? (true, $"Extracted {fileName} to {destDir}.") : (false, $"Extract failed: {err}");
+        return result.ok ? (true, $"Extracted {fileName} to {destDir}.") : (false, $"Extract failed: {result.err}");
     }
 
     private async Task<(ulong Total, ulong Used, ulong Avail)> GetDfBytesAsync(string mountPoint)
     {
-        var (ok, outStr, _) = await _ssh.RunSudoCommandAsync($"df -B1 --output=size,used,avail '{mountPoint}' 2>/dev/null | tail -n 1 || true");
+        if (!IsSafePath(mountPoint)) return (0, 0, 0);
+        var (ok, outStr, _) = await _ssh.RunSudoCommandAsync($"df -B1 --output=size,used,avail {ShellQuote(mountPoint)} 2>/dev/null | tail -n 1 || true");
         if (!ok || string.IsNullOrWhiteSpace(outStr)) return (0, 0, 0);
         var parts = outStr.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length < 3) return (0, 0, 0);

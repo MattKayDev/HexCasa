@@ -37,6 +37,24 @@ public class SshDriveControlService : IDisposable
 {
     private static readonly Regex SafeDeviceRegex = new(@"^/dev/(sd[a-z]{1,3}|nvme\d+n\d+|hd[a-z])$", RegexOptions.Compiled);
     private static readonly Regex SafeMountRegex = new(@"^/[a-zA-Z0-9_.\-/ ]+$", RegexOptions.Compiled);
+    private static readonly Regex SafeByIdRegex = new(@"^[a-zA-Z0-9._:@+-]{1,255}$", RegexOptions.Compiled);
+    private static readonly HashSet<string> AllowedFstabFsTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "cifs", "nfs", "ext4", "xfs", "btrfs", "ntfs", "exfat", "auto"
+    };
+
+    internal static bool IsSafeMountPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        if (!SafeMountRegex.IsMatch(path)) return false;
+        return !path.Split('/', StringSplitOptions.RemoveEmptyEntries).Contains("..");
+    }
+
+    internal static bool ContainsControlChars(string? value) =>
+        !string.IsNullOrEmpty(value) && value.Any(c => c < 0x20 || c == 0x7f);
+
+    internal static string ShellQuote(string value) =>
+        "'" + value.Replace("'", "'\\''") + "'";
 
     private readonly CasaOsSessionState _session;
     private readonly ILogger<SshDriveControlService> _logger;
@@ -124,18 +142,25 @@ public class SshDriveControlService : IDisposable
 
         try
         {
-            return await Task.Run(() =>
+            return await Task.Run(async () =>
             {
                 using var client = new SshClient(_host, _port, _username, _password);
                 client.ConnectionInfo.Timeout = TimeSpan.FromSeconds(10);
                 client.Connect();
 
-                // Pass password safely via stdin to sudo -S -p ''
-                var escapedPass = _password.Replace("'", "'\\''");
-                var fullCmd = $"printf '%s\\n' '{escapedPass}' | sudo -S -p '' {command}";
-                using var cmd = client.CreateCommand(fullCmd);
-                cmd.CommandTimeout = TimeSpan.FromSeconds(20);
-                var stdout = cmd.Execute();
+                // Pass sudo password strictly over stdin stream (never in command line / ps)
+                using var cmd = client.CreateCommand($"sudo -S -p '' {command}");
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                var execTask = cmd.ExecuteAsync(cts.Token);
+                using (var inputStream = cmd.CreateInputStream())
+                {
+                    var passBytes = Encoding.UTF8.GetBytes(_password + "\n");
+                    await inputStream.WriteAsync(passBytes, cts.Token);
+                    await inputStream.FlushAsync(cts.Token);
+                }
+                await execTask;
+
+                var stdout = cmd.Result;
                 var stderr = cmd.Error;
                 var exit = cmd.ExitStatus;
                 client.Disconnect();
@@ -147,6 +172,12 @@ public class SshDriveControlService : IDisposable
         {
             return (false, string.Empty, ex.Message);
         }
+    }
+
+    internal Task<(bool Ok, string Output, string Error)> RunSudoScriptAsync(string bashScript)
+    {
+        var b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(bashScript));
+        return RunSudoCommandAsync($"bash -c 'printf %s {b64} | base64 -d | bash'");
     }
 
     public async Task<(bool Ok, string Message)> InstallHdparmAsync()
@@ -259,10 +290,9 @@ public class SshDriveControlService : IDisposable
             : "[OK] ext4lazyinit is not running.");
 
         // 2. Check open processes on mount point
-        if (!string.IsNullOrWhiteSpace(mountPoint) && SafeMountRegex.IsMatch(mountPoint))
+        if (IsSafeMountPath(mountPoint))
         {
-            var safeMp = mountPoint.Replace("'", "'\\''");
-            var (_, fuserOut, fuserErr) = await RunSudoCommandAsync($"fuser -vm '{safeMp}' 2>&1 || true");
+            var (_, fuserOut, fuserErr) = await RunSudoCommandAsync($"fuser -vm {ShellQuote(mountPoint!)} 2>&1 || true");
             report.ActiveProcesses = string.IsNullOrWhiteSpace(fuserOut) ? fuserErr : fuserOut;
             sb.AppendLine($"\n--- Processes accessing {mountPoint} ---\n{report.ActiveProcesses}");
         }
@@ -301,7 +331,8 @@ public class SshDriveControlService : IDisposable
         // Resolve stable /dev/disk/by-id/... path so rebooting doesn't break if /dev/sda <-> /dev/sdb swaps
         var devName = Path.GetFileName(devicePath.Trim());
         var (_, byIdOut, _) = await RunSudoCommandAsync($"ls -l /dev/disk/by-id/ 2>/dev/null | grep -E '/{devName}$' | grep -v 'wwn-' | head -n 1 | awk '{{print $9}}' || true");
-        var targetDev = !string.IsNullOrWhiteSpace(byIdOut) ? $"/dev/disk/by-id/{byIdOut.Trim()}" : devicePath.Trim();
+        var byIdCandidate = byIdOut.Trim();
+        var targetDev = SafeByIdRegex.IsMatch(byIdCandidate) ? $"/dev/disk/by-id/{byIdCandidate}" : devicePath.Trim();
         var markerKey = Regex.Replace(devName, @"[^a-zA-Z0-9_-]", "");
 
         var lines = new List<string>
@@ -320,11 +351,12 @@ public class SshDriveControlService : IDisposable
         var b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(block + "\n"));
 
         // Backup existing /etc/hdparm.conf once, remove any previous HexCasa block for this drive, append updated block
-        var cmd = $"bash -c \"[ -f /etc/hdparm.conf ] && cp -n /etc/hdparm.conf /etc/hdparm.conf.hexcasa.bak || touch /etc/hdparm.conf; " +
-                  $"sed -i '/# HEXCASA-START-{markerKey}/,/# HEXCASA-END-{markerKey}/d' /etc/hdparm.conf; " +
-                  $"echo '{b64}' | base64 -d >> /etc/hdparm.conf\"";
+        var script =
+            "[ -f /etc/hdparm.conf ] && cp -n /etc/hdparm.conf /etc/hdparm.conf.hexcasa.bak || touch /etc/hdparm.conf\n" +
+            $"sed -i '/# HEXCASA-START-{markerKey}/,/# HEXCASA-END-{markerKey}/d' /etc/hdparm.conf\n" +
+            $"printf '%s' '{b64}' | base64 -d >> /etc/hdparm.conf\n";
 
-        var (ok, _, err) = await RunSudoCommandAsync(cmd);
+        var (ok, _, err) = await RunSudoScriptAsync(script);
         if (ok)
         {
             _session.AddNotification("hdparm Persisted", $"Saved reboot-persistent power rule for {targetDev} in /etc/hdparm.conf.", "success");
@@ -339,7 +371,7 @@ public class SshDriveControlService : IDisposable
         if (!IsConnected) return (false, "Connect the SSH Bridge first.");
 
         var devName = Regex.Replace(Path.GetFileName(devicePath.Trim()), @"[^a-zA-Z0-9_-]", "");
-        var (ok, _, err) = await RunSudoCommandAsync($"bash -c \"[ -f /etc/hdparm.conf ] && sed -i '/# HEXCASA-START-{devName}/,/# HEXCASA-END-{devName}/d' /etc/hdparm.conf || true\"");
+        var (ok, _, err) = await RunSudoScriptAsync($"[ -f /etc/hdparm.conf ] && sed -i '/# HEXCASA-START-{devName}/,/# HEXCASA-END-{devName}/d' /etc/hdparm.conf || true\n");
         return ok ? (true, $"Removed persisted hdparm rule for {devicePath}.") : (false, err);
     }
 
@@ -441,12 +473,19 @@ public class SshDriveControlService : IDisposable
         if (string.IsNullOrWhiteSpace(req.MountName) || string.IsNullOrWhiteSpace(req.Source))
             return (false, "Mount folder name and source are required.");
 
+        if (ContainsControlChars(req.MountName) || ContainsControlChars(req.Source) ||
+            ContainsControlChars(req.MountType) || ContainsControlChars(req.ExtraOptions) ||
+            ContainsControlChars(req.Username) || ContainsControlChars(req.Password))
+        {
+            return (false, "Mount parameters must not contain newline or control characters.");
+        }
+
         var cleanName = req.MountName.Trim().Trim('/');
         var mountPoint = cleanName.StartsWith("mnt/", StringComparison.OrdinalIgnoreCase)
             ? "/" + cleanName
             : $"/mnt/{cleanName}";
 
-        if (!SafeMountRegex.IsMatch(mountPoint))
+        if (!IsSafeMountPath(mountPoint))
             return (false, "Mount point contains unsupported characters.");
 
         if (!IsConnected) return (false, "Connect the SSH Bridge first to write /etc/fstab.");
@@ -455,6 +494,9 @@ public class SshDriveControlService : IDisposable
         if (string.IsNullOrWhiteSpace(slug)) slug = "share";
 
         var fsType = string.IsNullOrWhiteSpace(req.MountType) ? "cifs" : req.MountType.Trim().ToLowerInvariant();
+        if (!AllowedFstabFsTypes.Contains(fsType))
+            return (false, $"Unsupported filesystem type '{fsType}'. Allowed: {string.Join(", ", AllowedFstabFsTypes)}.");
+
         var options = new List<string>();
 
         if (fsType == "cifs")
@@ -464,8 +506,11 @@ public class SshDriveControlService : IDisposable
                 var credFile = $"/etc/hexcasa-creds/{slug}.cred";
                 var credBody = $"username={req.Username.Trim()}\npassword={req.Password ?? ""}\n";
                 var credB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(credBody));
-                var credCmd = $"bash -c \"mkdir -p /etc/hexcasa-creds && chmod 700 /etc/hexcasa-creds && echo '{credB64}' | base64 -d > '{credFile}' && chmod 600 '{credFile}'\"";
-                var (cOk, _, cErr) = await RunSudoCommandAsync(credCmd);
+                var credScript =
+                    "mkdir -p /etc/hexcasa-creds && chmod 700 /etc/hexcasa-creds\n" +
+                    $"printf '%s' '{credB64}' | base64 -d > {ShellQuote(credFile)}\n" +
+                    $"chmod 600 {ShellQuote(credFile)}\n";
+                var (cOk, _, cErr) = await RunSudoScriptAsync(credScript);
                 if (!cOk) return (false, $"Failed to save SMB credentials file: {cErr}");
                 options.Add($"credentials={credFile}");
             }
@@ -493,18 +538,27 @@ public class SshDriveControlService : IDisposable
         }
 
         if (!string.IsNullOrWhiteSpace(req.ExtraOptions))
-            options.Add(req.ExtraOptions.Trim());
+        {
+            var extra = req.ExtraOptions.Trim();
+            if (extra.Any(char.IsWhiteSpace))
+                return (false, "Extra mount options must be comma-separated without whitespace.");
+            options.Add(extra);
+        }
 
         var fstabSource = req.Source.Trim().Replace(" ", "\\040");
         var fstabMp = mountPoint.Replace(" ", "\\040");
         var fstabLine = $"{fstabSource} {fstabMp} {fsType} {string.Join(",", options)} 0 0 # HEXCASA-MOUNT-{slug}";
         var lineB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(fstabLine + "\n"));
 
-        var cmd = $"bash -c \"mkdir -p '{mountPoint}' && cp -n /etc/fstab /etc/fstab.hexcasa.bak || true; " +
-                  $"sed -i '\\|# HEXCASA-MOUNT-{slug}$|d' /etc/fstab; " +
-                  $"echo '{lineB64}' | base64 -d >> /etc/fstab && systemctl daemon-reload && (mountpoint -q '{mountPoint}' || mount '{mountPoint}')\"";
+        var fstabScript =
+            $"mkdir -p {ShellQuote(mountPoint)}\n" +
+            "cp -n /etc/fstab /etc/fstab.hexcasa.bak 2>/dev/null || true\n" +
+            $"sed -i '\\|# HEXCASA-MOUNT-{slug}$|d' /etc/fstab\n" +
+            $"printf '%s' '{lineB64}' | base64 -d >> /etc/fstab\n" +
+            "systemctl daemon-reload\n" +
+            $"mountpoint -q {ShellQuote(mountPoint)} || mount {ShellQuote(mountPoint)}\n";
 
-        var (ok, _, err) = await RunSudoCommandAsync(cmd);
+        var (ok, _, err) = await RunSudoScriptAsync(fstabScript);
         if (ok)
         {
             _session.AddNotification("Persistent Mount Saved", $"{mountPoint} added to /etc/fstab (survives reboot).", "success");
@@ -515,16 +569,19 @@ public class SshDriveControlService : IDisposable
 
     public async Task<(bool Ok, string Message)> RemoveMountFromFstabAsync(string mountPoint)
     {
-        if (!SafeMountRegex.IsMatch(mountPoint)) return (false, "Invalid mount point.");
+        if (!IsSafeMountPath(mountPoint)) return (false, "Invalid mount point.");
         if (!IsConnected) return (false, "Connect the SSH Bridge first.");
 
         var slug = Regex.Replace(Path.GetFileName(mountPoint.TrimEnd('/')), @"[^a-zA-Z0-9_-]", "_");
         var escapedMp = mountPoint.Replace(" ", "\\040").Replace("/", "\\/");
-        var cmd = $"bash -c \"sed -i '\\|# HEXCASA-MOUNT-{slug}$|d' /etc/fstab; " +
-                  $"sed -i '/[[:space:]]{escapedMp}[[:space:]]/d' /etc/fstab; " +
-                  $"rm -f '/etc/hexcasa-creds/{slug}.cred'; systemctl daemon-reload\"";
+        var credFile = $"/etc/hexcasa-creds/{slug}.cred";
+        var script =
+            $"sed -i '\\|# HEXCASA-MOUNT-{slug}$|d' /etc/fstab\n" +
+            $"sed -i '/[[:space:]]{escapedMp}[[:space:]]/d' /etc/fstab\n" +
+            $"rm -f {ShellQuote(credFile)}\n" +
+            "systemctl daemon-reload\n";
 
-        var (ok, _, err) = await RunSudoCommandAsync(cmd);
+        var (ok, _, err) = await RunSudoScriptAsync(script);
         return ok
             ? (true, $"Removed {mountPoint} from /etc/fstab (it will no longer auto-mount on reboot).")
             : (false, $"Failed to update /etc/fstab: {err}");
