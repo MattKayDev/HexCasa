@@ -1,0 +1,72 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in HexCasa
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for taking the time to report a bug! Please fill out the details below so we can reproduce and fix it quickly.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear and concise description of the bug.
+      placeholder: Describe what you expected to happen vs. what actually happened.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Go to '...'
+        2. Click on '...'
+        3. See error '...'
+    validations:
+      required: true
+
+  - type: input
+    id: hexcasa_version
+    attributes:
+      label: HexCasa Version
+      placeholder: e.g. v0.14.0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Underlying Server
+      options:
+        - CasaOS 0.4.x
+        - ReCasaOS
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install_method
+    attributes:
+      label: Installation Method
+      options:
+        - CasaOS Docker App (port 5080 / 80)
+        - HexCasa OS One-Liner Installer
+        - Local Source / dotnet run
+        - HexCasa Mobile App
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: Browser & Device
+      placeholder: e.g. Safari on iPhone 16, Chrome on macOS, Firefox on Windows
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Screenshots or Logs (optional)
+      description: Paste any relevant container logs (`docker logs hexcasa`) or drag-and-drop screenshots here.
+      render: shell

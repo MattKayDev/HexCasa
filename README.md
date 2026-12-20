@@ -2,7 +2,9 @@
 
 A **HexOS-inspired Command Deck Web UI** built in **Blazor (.NET 10)** that runs cleanly on top of your existing **CasaOS** setup — keeping CasaOS untouched underneath.
 
-**Live Interactive Demo:** [https://mattkaydev.github.io/HexCasa/](https://mattkaydev.github.io/HexCasa/)
+**Website & Live Interactive Demo:** [https://mattkaydev.com/hexcasa](https://mattkaydev.com/hexcasa)
+
+![HexCasa Walkthrough Demo](docs/screenshots/hexcasa-demo.gif)
 
 ---
 
@@ -105,3 +107,11 @@ dotnet run --urls http://0.0.0.0:5080
 ```
 
 Configure the default CasaOS URL in `appsettings.json` (`CasaOs:DefaultServerUrl`) or via the `CASAOS_URL` environment variable.
+
+---
+
+## Disclaimer
+
+> [!WARNING]
+> HexCasa is currently in **pre-1.0 development** and is provided **"as is"**, without warranty of any kind. While it is designed to run safely alongside CasaOS, advanced features such as SSH drive control, disk formatting, ZFS/MergerFS pool creation, and `/etc/fstab` edits can modify host system files or erase drives if misused. **Always back up important data before making storage or system changes.** The author is not responsible for any data loss, misconfiguration, or damage resulting from the use of this software.
+
