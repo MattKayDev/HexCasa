@@ -2,7 +2,7 @@
 
 A **HexOS-inspired Command Deck Web UI** built in **Blazor (.NET 10)** that runs cleanly on top of your existing **CasaOS** setup — keeping CasaOS untouched underneath.
 
-**Website & Live Interactive Demo:** [https://mattkaydev.com/hexcasa](https://mattkaydev.com/hexcasa)
+**Website & Live Interactive Demo:** [https://hexcasa.com](https://hexcasa.com) • **Community:** [r/HexCasa](https://www.reddit.com/r/HexCasa/) • [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-FFDD00?style=flat&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/mattkaydev)
 
 ![HexCasa Walkthrough Demo](docs/screenshots/hexcasa-demo.gif)
 
@@ -107,6 +107,14 @@ dotnet run --urls http://0.0.0.0:5080
 ```
 
 Configure the default CasaOS URL in `appsettings.json` (`CasaOs:DefaultServerUrl`) or via the `CASAOS_URL` environment variable.
+
+---
+
+## Support HexCasa
+
+HexCasa is completely free and open-source (MIT). If it has saved you time or made your home server nicer to use, consider supporting development:
+
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-mattkaydev-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/mattkaydev)
 
 ---
 
