@@ -441,6 +441,8 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<string> GetSystemLogsAsync()
     {
+        if (!_session.IsAdmin)
+            return "Administrator privileges are required to view system logs.";
         try
         {
             var resp = await SendAuthorizedAsync(HttpMethod.Get, "/v1/sys/logs");
@@ -569,6 +571,8 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<string> GetAppLogsAsync(string appName)
     {
+        if (!_session.IsAuthenticated || (!_session.IsAdmin && !_session.Permissions.CanManageApps))
+            return "Insufficient permissions to view app logs.";
         try
         {
             var resp = await SendAuthorizedAsync(HttpMethod.Get, $"/v2/app_management/compose/{Uri.EscapeDataString(appName)}/logs?lines=120");
@@ -591,6 +595,8 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Yaml, string? Error)> GetComposeYamlAsync(string appName)
     {
+        if (!_session.IsAuthenticated || (!_session.IsAdmin && !_session.Permissions.CanManageApps))
+            return (false, string.Empty, "Insufficient permissions to view app configuration.");
         try
         {
             var resp = await SendAuthorizedAsync(
