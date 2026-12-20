@@ -20,6 +20,19 @@ public class AppVersionService
     public string CurrentVersion { get; }
     public string ShortVersion { get; }
 
+    // Process-lifetime lock: once an update is triggered, stays true until HexCasa restarts
+    public bool SelfUpdateTriggered { get; private set; }
+    public DateTime? SelfUpdateTriggeredAtUtc { get; private set; }
+    public string? SelfUpdateStatusMessage { get; private set; }
+    public HexCasaUpdateCheck? LastUpdateCheck { get; private set; }
+
+    public void MarkSelfUpdateTriggered(string message)
+    {
+        SelfUpdateTriggered = true;
+        SelfUpdateTriggeredAtUtc = DateTime.UtcNow;
+        SelfUpdateStatusMessage = message;
+    }
+
     public AppVersionService(IHttpClientFactory httpClientFactory)
     {
         _httpClientFactory = httpClientFactory;
@@ -80,9 +93,11 @@ public class AppVersionService
             result.LatestVersion = tag;
             result.ReleaseUrl = url;
 
-            if (Version.TryParse(StripSuffix(CurrentVersion), out var curV) &&
-                Version.TryParse(StripSuffix(tag), out var latV))
+            if (Version.TryParse(StripSuffix(CurrentVersion), out var curRaw) &&
+                Version.TryParse(StripSuffix(tag), out var latRaw))
             {
+                var curV = NormalizeVersion(curRaw);
+                var latV = NormalizeVersion(latRaw);
                 result.UpdateAvailable = latV > curV;
                 result.Message = result.UpdateAvailable
                     ? $"New release v{tag} is available (you are running v{CurrentVersion})."
@@ -101,8 +116,12 @@ public class AppVersionService
             result.Message = $"Could not check GitHub releases: {ex.Message}";
         }
 
+        LastUpdateCheck = result;
         return result;
     }
+
+    private static Version NormalizeVersion(Version v) =>
+        new(v.Major, v.Minor, Math.Max(0, v.Build), Math.Max(0, v.Revision));
 
     private static string StripSuffix(string v)
     {
