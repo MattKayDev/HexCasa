@@ -8,6 +8,12 @@ A **HexOS-inspired Command Deck Web UI** built in **Blazor (.NET 10)** that runs
 - [r/HexCasa](https://www.reddit.com/r/HexCasa/)
 - [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-FFDD00?style=flat&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/mattkaydev)
 
+> **⚠️ Security Warning: Do Not Expose Publicly**
+>
+> Security vulnerabilities affecting **v0.15.1.2** (and earlier) are currently being patched. Until a fixed release is available, **do not expose HexCasa directly to the public Internet**—keep it restricted to your local network or behind a VPN.
+>
+> Once the patch is released, please update immediately and review your HexCasa user list for any unknown accounts.
+
 ![HexCasa Walkthrough Demo](docs/screenshots/hexcasa-demo.gif)
 
 ---
