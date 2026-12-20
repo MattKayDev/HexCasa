@@ -56,12 +56,28 @@ builder.Services.AddScoped<SshTerminalService>();
 var app = builder.Build();
 
 // Support reverse proxies (Cloudflare Tunnel, Nginx, Caddy, Tailscale Serve)
+// Default: trust loopback (127.0.0.1 / ::1) only so spoofed X-Forwarded-For headers cannot bypass LAN-only rules.
+// Configure additional trusted proxy IPs or CIDRs via HEXCASA_TRUSTED_PROXIES (comma-separated).
 var forwardedHeaders = new ForwardedHeadersOptions
 {
     ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
 };
-forwardedHeaders.KnownIPNetworks.Clear();
-forwardedHeaders.KnownProxies.Clear();
+var trustedProxiesRaw = Environment.GetEnvironmentVariable("HEXCASA_TRUSTED_PROXIES")
+    ?? builder.Configuration["HexCasa:TrustedProxies"];
+if (!string.IsNullOrWhiteSpace(trustedProxiesRaw))
+{
+    foreach (var entry in trustedProxiesRaw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+    {
+        if (entry.Contains('/') && System.Net.IPNetwork.TryParse(entry, out var network))
+        {
+            forwardedHeaders.KnownIPNetworks.Add(network);
+        }
+        else if (System.Net.IPAddress.TryParse(entry, out var proxyIp))
+        {
+            forwardedHeaders.KnownProxies.Add(proxyIp);
+        }
+    }
+}
 app.UseForwardedHeaders(forwardedHeaders);
 
 if (!app.Environment.IsDevelopment())
