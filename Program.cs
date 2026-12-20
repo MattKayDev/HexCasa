@@ -90,6 +90,10 @@ app.MapGet("/api/files/download/{token}", async (
     IHttpClientFactory httpFactory,
     HttpContext ctx) =>
 {
+    ctx.Response.Headers["Content-Security-Policy"] = "default-src 'none'; sandbox";
+    ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    ctx.Response.Headers.CacheControl = "no-store";
+
     if (!store.TryGet(token, out var grant) || grant is null)
         return Results.NotFound("Download link expired or invalid.");
 
@@ -109,32 +113,31 @@ app.MapGet("/api/files/download/{token}", async (
         return Results.StatusCode((int)resp.StatusCode);
     }
 
-    var mime = resp.Content.Headers.ContentType?.ToString();
-    if (string.IsNullOrWhiteSpace(mime) || mime == "application/octet-stream")
-        mime = GetMimeType(fileName);
+    // Never trust upstream CasaOS Content-Type; only allow a strict safe MIME allowlist for inline previews.
+    // Active content (.svg, .html, .htm, .xml, etc.) is always forced to attachment + application/octet-stream.
+    var safeInlineMime = GetSafeInlineMimeType(fileName);
 
     ctx.Response.RegisterForDispose(resp);
     var stream = await resp.Content.ReadAsStreamAsync(ctx.RequestAborted);
-    if (inline == true)
-        return Results.Stream(stream, mime);
-    return Results.Stream(stream, mime, fileName);
+    if (inline == true && safeInlineMime is not null)
+        return Results.Stream(stream, safeInlineMime);
+
+    return Results.Stream(stream, safeInlineMime ?? "application/octet-stream", fileName);
 });
 
-static string GetMimeType(string fileName) => Path.GetExtension(fileName).ToLowerInvariant() switch
+static string? GetSafeInlineMimeType(string fileName) => Path.GetExtension(fileName).ToLowerInvariant() switch
 {
     ".png" => "image/png",
     ".jpg" or ".jpeg" => "image/jpeg",
     ".gif" => "image/gif",
     ".webp" => "image/webp",
-    ".svg" => "image/svg+xml",
     ".pdf" => "application/pdf",
     ".mp4" => "video/mp4",
     ".webm" => "video/webm",
     ".mp3" => "audio/mpeg",
     ".wav" => "audio/wav",
-    ".json" => "application/json",
-    ".txt" or ".md" or ".log" or ".yml" or ".yaml" or ".conf" or ".sh" or ".env" or ".ini" or ".xml" or ".csv" => "text/plain; charset=utf-8",
-    _ => "application/octet-stream"
+    ".txt" or ".md" or ".log" or ".yml" or ".yaml" or ".conf" or ".sh" or ".env" or ".ini" or ".csv" or ".json" => "text/plain; charset=utf-8",
+    _ => null
 };
 
 app.MapStaticAssets();
