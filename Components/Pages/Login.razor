@@ -52,7 +52,17 @@
             <div style="display:flex; flex-direction:column; gap:14px;">
                 <div>
                     <label class="hex-label">CasaOS Server URL</label>
-                    <input class="hex-input mono" @bind="_serverUrl" placeholder="http://192.168.0.102" />
+                    <input class="hex-input mono"
+                           @bind="_serverUrl"
+                           placeholder="http://192.168.0.102"
+                           readonly="@(!Session.AllowCustomServerUrl)"
+                           style="@(!Session.AllowCustomServerUrl ? "opacity:0.75; cursor:not-allowed;" : "")" />
+                    @if (!Session.AllowCustomServerUrl)
+                    {
+                        <div style="font-size:11px; color:var(--text-muted); margin-top:4px;">
+                            Locked to server-configured <span class="mono">CASAOS_URL</span>.
+                        </div>
+                    }
                 </div>
 
                 <div>
@@ -100,7 +110,9 @@
     {
         _checking = true;
         StateHasChanged();
-        _connInfo = await Api.CheckConnectionAsync(_serverUrl);
+        var targetUrl = Session.ResolveTargetServerUrl(_serverUrl);
+        _serverUrl = targetUrl;
+        _connInfo = await Api.CheckConnectionAsync(targetUrl);
         _checking = false;
     }
 
@@ -115,12 +127,14 @@
 
         _submitting = true;
         var uname = _form.Username.Trim();
+        var targetUrl = Session.ResolveTargetServerUrl(_serverUrl);
+        _serverUrl = targetUrl;
 
         // 1. Check HexCasa-specific user accounts first (enforces Remote Access & RBAC)
         var (localOk, localUser, localErr) = UserStore.Authenticate(uname, _form.Password, Session.IsRemoteConnection);
         if (localOk && localUser is not null)
         {
-            await Session.SetHexCasaUserAuthenticatedAsync(_serverUrl, localUser);
+            await Session.SetHexCasaUserAuthenticatedAsync(targetUrl, localUser);
             _submitting = false;
             Nav.NavigateTo("/");
             return;
@@ -133,7 +147,7 @@
         }
 
         // 2. Fall back to primary CasaOS Admin login
-        var (ok, err) = await Api.LoginAsync(_serverUrl, uname, _form.Password);
+        var (ok, err) = await Api.LoginAsync(targetUrl, uname, _form.Password);
         _submitting = false;
 
         if (ok)

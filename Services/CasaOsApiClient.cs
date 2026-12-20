@@ -44,7 +44,7 @@ public class CasaOsApiClient : ISystemBackend
 
     private string BuildUrl(string path, string? overrideBaseUrl = null)
     {
-        var baseUrl = CasaOsSessionState.NormalizeUrl(overrideBaseUrl ?? _session.ServerUrl);
+        var baseUrl = _session.ResolveTargetServerUrl(overrideBaseUrl ?? _session.ServerUrl);
         return $"{baseUrl}{(path.StartsWith('/') ? path : "/" + path)}";
     }
 
