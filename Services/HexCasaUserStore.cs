@@ -10,6 +10,7 @@ public class HexCasaUserStore
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
     private readonly string _usersPath;
     private readonly LocalSessionTokenStore _sessionTokens;
+    private readonly ServerSessionStore _serverSessions;
     private readonly object _lock = new();
     private List<HexCasaUser> _users;
 
@@ -23,9 +24,13 @@ public class HexCasaUserStore
 
     public event Action? OnChange;
 
-    public HexCasaUserStore(IWebHostEnvironment env, LocalSessionTokenStore sessionTokens)
+    public HexCasaUserStore(
+        IWebHostEnvironment env,
+        LocalSessionTokenStore sessionTokens,
+        ServerSessionStore serverSessions)
     {
         _sessionTokens = sessionTokens;
+        _serverSessions = serverSessions;
         var dataDir = Path.Combine(env.ContentRootPath, "data");
         Directory.CreateDirectory(dataDir);
         _usersPath = Path.Combine(dataDir, "hexcasa-users.json");
@@ -62,6 +67,10 @@ public class HexCasaUserStore
     private void SaveUnsafe()
     {
         File.WriteAllText(_usersPath, JsonSerializer.Serialize(_users, JsonOpts));
+        if (!OperatingSystem.IsWindows())
+        {
+            try { File.SetUnixFileMode(_usersPath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
+        }
     }
 
     public List<HexCasaUser> GetAllUsers(CasaOsSessionState session)
@@ -86,8 +95,8 @@ public class HexCasaUserStore
         var cleanUser = (username ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(cleanUser) || cleanUser.Length < 2)
             return (false, "Username must be at least 2 characters.");
-        if (string.IsNullOrWhiteSpace(password) || password.Length < 4)
-            return (false, "Password must be at least 4 characters.");
+        if (string.IsNullOrWhiteSpace(password) || password.Length < 8)
+            return (false, "Password must be at least 8 characters.");
 
         lock (_lock)
         {
@@ -120,8 +129,8 @@ public class HexCasaUserStore
             if (user is null) return (false, "User not found.");
 
             var passwordChanged = !string.IsNullOrWhiteSpace(newPassword);
-            if (passwordChanged && newPassword!.Length < 4)
-                return (false, "New password must be at least 4 characters.");
+            if (passwordChanged && newPassword!.Length < 8)
+                return (false, "New password must be at least 8 characters.");
 
             user.DisplayName = string.IsNullOrWhiteSpace(displayName) ? user.Username : displayName.Trim();
             user.IsEnabled = isEnabled;
@@ -139,7 +148,10 @@ public class HexCasaUserStore
         }
 
         if (shouldRevokeSessions)
+        {
             _sessionTokens.RevokeUser(id);
+            _serverSessions.RevokeLocalUser(id);
+        }
 
         OnChange?.Invoke();
         return (true, "User updated.");
@@ -155,6 +167,7 @@ public class HexCasaUserStore
             SaveUnsafe();
         }
         _sessionTokens.RevokeUser(id);
+        _serverSessions.RevokeLocalUser(id);
         OnChange?.Invoke();
         return (true, "User deleted.");
     }

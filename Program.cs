@@ -1,5 +1,9 @@
+using System.Security.Claims;
 using HexCasa.Components;
 using HexCasa.Services;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -24,9 +28,37 @@ builder.Services.AddHttpClient("OutboundSafe", client =>
 });
 
 builder.Services.AddHttpContextAccessor();
+
+var dpKeysDir = Directory.Exists("/app/data")
+    ? "/app/data/dp-keys"
+    : Path.Combine(builder.Environment.ContentRootPath, "data", "dp-keys");
+Directory.CreateDirectory(dpKeysDir);
+if (!OperatingSystem.IsWindows())
+{
+    try { File.SetUnixFileMode(dpKeysDir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); } catch { }
+}
+builder.Services.AddDataProtection()
+    .PersistKeysToFileSystem(new DirectoryInfo(dpKeysDir))
+    .SetApplicationName("HexCasa");
+
+builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+    .AddCookie(options =>
+    {
+        options.Cookie.Name = "hexcasa.session";
+        options.Cookie.HttpOnly = true;
+        options.Cookie.SameSite = SameSiteMode.Lax;
+        options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+        options.Cookie.IsEssential = true;
+        options.ExpireTimeSpan = TimeSpan.FromDays(7);
+        options.SlidingExpiration = true;
+        options.LoginPath = "/login";
+    });
+builder.Services.AddAuthorization();
 builder.Services.AddSingleton<AppVersionService>();
 builder.Services.AddSingleton<RemoteAccessService>();
 builder.Services.AddSingleton<LocalSessionTokenStore>();
+builder.Services.AddSingleton<ServerSessionStore>();
+builder.Services.AddSingleton<LoginRateLimiter>();
 builder.Services.AddSingleton<HexCasaUserStore>();
 builder.Services.AddSingleton<WebBookmarkStore>();
 builder.Services.AddSingleton<AlertChannelStore>();
@@ -79,6 +111,33 @@ if (!string.IsNullOrWhiteSpace(trustedProxiesRaw))
     }
 }
 app.UseForwardedHeaders(forwardedHeaders);
+app.Use(async (ctx, next) =>
+{
+    ctx.Response.OnStarting(() =>
+    {
+        var headers = ctx.Response.Headers;
+        headers.TryAdd("X-Content-Type-Options", "nosniff");
+        headers.TryAdd("X-Frame-Options", "DENY");
+        headers.TryAdd("Referrer-Policy", "no-referrer");
+        if (!headers.ContainsKey("Content-Security-Policy"))
+        {
+            headers["Content-Security-Policy"] =
+                "default-src 'self'; " +
+                "script-src 'self' 'unsafe-inline'; " +
+                "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
+                "font-src 'self' https://fonts.gstatic.com data:; " +
+                "img-src 'self' data: blob: https: http:; " +
+                "connect-src 'self' ws: wss:; " +
+                "frame-ancestors 'none'; " +
+                "base-uri 'self'; " +
+                "form-action 'self'";
+        }
+        return Task.CompletedTask;
+    });
+    await next();
+});
+app.UseAuthentication();
+app.UseAuthorization();
 
 if (!app.Environment.IsDevelopment())
 {
@@ -89,6 +148,56 @@ app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages:
 app.UseAntiforgery();
 
 app.MapGet("/health", (AppVersionService ver) => Results.Ok(new { status = "ok", app = "HexCasa", version = ver.CurrentVersion }));
+
+app.MapGet("/auth/complete/{ticket}", async (
+    string ticket,
+    ServerSessionStore serverSessions,
+    HttpContext ctx) =>
+{
+    ctx.Response.Headers.CacheControl = "no-store";
+    if (!serverSessions.TryConsumeExchangeTicket(ticket, out var sessionId) ||
+        !serverSessions.TryGet(sessionId, out var record) ||
+        record is null)
+    {
+        return Results.Redirect("/login");
+    }
+
+    var claims = new List<Claim>
+    {
+        new("hexcasa_sid", sessionId),
+        new(ClaimTypes.Name, record.Username)
+    };
+    var identity = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
+    var principal = new ClaimsPrincipal(identity);
+
+    await ctx.SignInAsync(
+        CookieAuthenticationDefaults.AuthenticationScheme,
+        principal,
+        new AuthenticationProperties
+        {
+            IsPersistent = true,
+            ExpiresUtc = record.ExpiresAtUtc
+        });
+
+    return Results.Redirect("/");
+});
+
+app.MapGet("/auth/logout", async (
+    ServerSessionStore serverSessions,
+    FileDownloadTokenStore fileTokens,
+    HttpContext ctx) =>
+{
+    ctx.Response.Headers.CacheControl = "no-store";
+    var sid = ctx.User?.FindFirst("hexcasa_sid")?.Value;
+    if (!string.IsNullOrWhiteSpace(sid))
+    {
+        fileTokens.RevokeSession(sid);
+        serverSessions.RevokeSession(sid);
+    }
+
+    await ctx.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+    return Results.Redirect("/login");
+});
 
 app.MapGet("/api/logs/download/{token}", (
     string token,
@@ -110,6 +219,7 @@ app.MapGet("/api/files/download/{token}", async (
     string token,
     bool? inline,
     FileDownloadTokenStore store,
+    ServerSessionStore serverSessions,
     IHttpClientFactory httpFactory,
     HttpContext ctx) =>
 {
@@ -117,7 +227,11 @@ app.MapGet("/api/files/download/{token}", async (
     ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
     ctx.Response.Headers.CacheControl = "no-store";
 
-    if (!store.TryGet(token, out var grant) || grant is null)
+    var activeSessionId = ctx.User?.FindFirst("hexcasa_sid")?.Value;
+    if (string.IsNullOrWhiteSpace(activeSessionId) || !serverSessions.TryGet(activeSessionId, out _))
+        return Results.Unauthorized();
+
+    if (!store.TryGetForSession(token, activeSessionId, out var grant) || grant is null)
         return Results.NotFound("Download link expired or invalid.");
 
     var fileName = Path.GetFileName(grant.FilePath.TrimEnd('/'));

@@ -421,7 +421,7 @@
     private async Task SignOutAsync()
     {
         await Session.SignOutAsync();
-        Nav.NavigateTo("/login");
+        Nav.NavigateTo("/auth/logout", forceLoad: true);
     }
 
     private string GetPageTitle()

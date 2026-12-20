@@ -181,7 +181,7 @@
             StateHasChanged();
             try
             {
-                await JS.InvokeVoidAsync("eval", "var el=document.getElementById('hexcasa-term-output'); if(el){el.scrollTop=el.scrollHeight;}");
+                await JS.InvokeVoidAsync("hexCasaTerminal.scrollToBottom", "hexcasa-term-output");
             }
             catch { }
         });

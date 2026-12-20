@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
 
 namespace HexCasa.Services;
 
@@ -74,14 +75,17 @@ public class AlertConfigDocument
 /// </summary>
 public class AlertChannelStore
 {
+    private const string ProtectedPrefix = "dp:";
     private readonly string _filePath;
+    private readonly IDataProtector _protector;
     private readonly object _lock = new();
     private AlertConfigDocument _doc = new();
 
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
 
-    public AlertChannelStore(IWebHostEnvironment env)
+    public AlertChannelStore(IWebHostEnvironment env, IDataProtectionProvider dpProvider)
     {
+        _protector = dpProvider.CreateProtector("HexCasa.AlertChannelStore.Secrets.v1");
         var dataDir = Directory.Exists("/app/data")
             ? "/app/data"
             : Path.Combine(env.ContentRootPath, "data");
@@ -212,13 +216,41 @@ public class AlertChannelStore
         }
     }
 
+    private string ProtectSecret(string? value)
+    {
+        if (string.IsNullOrEmpty(value)) return string.Empty;
+        if (value.StartsWith(ProtectedPrefix, StringComparison.Ordinal)) return value;
+        return ProtectedPrefix + _protector.Protect(value);
+    }
+
+    private string UnprotectSecret(string? value)
+    {
+        if (string.IsNullOrEmpty(value)) return string.Empty;
+        if (!value.StartsWith(ProtectedPrefix, StringComparison.Ordinal)) return value;
+        try
+        {
+            return _protector.Unprotect(value[ProtectedPrefix.Length..]);
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
     private void Load()
     {
         try
         {
             if (!File.Exists(_filePath)) return;
             var json = File.ReadAllText(_filePath);
-            _doc = JsonSerializer.Deserialize<AlertConfigDocument>(json) ?? new();
+            var loaded = JsonSerializer.Deserialize<AlertConfigDocument>(json) ?? new();
+            foreach (var ch in loaded.Channels)
+            {
+                ch.EndpointUrl = UnprotectSecret(ch.EndpointUrl);
+                ch.TokenOrTopic = UnprotectSecret(ch.TokenOrTopic);
+                ch.UserKeyOrSecret = UnprotectSecret(ch.UserKeyOrSecret);
+            }
+            _doc = loaded;
         }
         catch
         {
@@ -230,7 +262,26 @@ public class AlertChannelStore
     {
         try
         {
-            File.WriteAllText(_filePath, JsonSerializer.Serialize(_doc, JsonOpts));
+            var toPersist = new AlertConfigDocument
+            {
+                Rules = _doc.Rules,
+                History = _doc.History,
+                Channels = _doc.Channels.Select(c => new AlertChannel
+                {
+                    Id = c.Id,
+                    Name = c.Name,
+                    Provider = c.Provider,
+                    Enabled = c.Enabled,
+                    EndpointUrl = ProtectSecret(c.EndpointUrl),
+                    TokenOrTopic = ProtectSecret(c.TokenOrTopic),
+                    UserKeyOrSecret = ProtectSecret(c.UserKeyOrSecret)
+                }).ToList()
+            };
+            File.WriteAllText(_filePath, JsonSerializer.Serialize(toPersist, JsonOpts));
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(_filePath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
         }
         catch { }
     }

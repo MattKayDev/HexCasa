@@ -659,9 +659,21 @@ public class SshDriveControlService : IDisposable
         if (!_session.IsAdmin)
             return (false, "Administrator privileges are required to install Tailscale.");
 
-        var (ok, _, err) = await RunSudoCommandAsync("curl -fsSL https://tailscale.com/install.sh | sh");
+        // Install via Tailscale's official signed apt repository instead of piping curl to sh
+        var script =
+            "set -euo pipefail\n" +
+            ". /etc/os-release\n" +
+            "DISTRO=\"${ID:-debian}\"\n" +
+            "CODENAME=\"${VERSION_CODENAME:-bookworm}\"\n" +
+            "mkdir -p --mode=0755 /usr/share/keyrings\n" +
+            "curl -fsSL --proto '=https' --tlsv1.2 \"https://pkgs.tailscale.com/stable/${DISTRO}/${CODENAME}.noarmor.gpg\" -o /usr/share/keyrings/tailscale-archive-keyring.gpg\n" +
+            "curl -fsSL --proto '=https' --tlsv1.2 \"https://pkgs.tailscale.com/stable/${DISTRO}/${CODENAME}.tailscale-keyring.list\" -o /etc/apt/sources.list.d/tailscale.list\n" +
+            "DEBIAN_FRONTEND=noninteractive apt-get update -qq\n" +
+            "DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tailscale\n";
+
+        var (ok, _, err) = await RunSudoScriptAsync(script);
         return ok
-            ? (true, "Tailscale installed! Open the Terminal tab and run 'sudo tailscale up' to authenticate.")
+            ? (true, "Tailscale installed via official apt repository! Open the Terminal tab and run 'sudo tailscale up' to authenticate.")
             : (false, $"Install failed: {err}");
     }
 
