@@ -136,12 +136,12 @@ public class AlertDispatcherService
         string severity = "warning",
         bool respectQuietHours = true)
     {
-        var snap = _store.GetSnapshot();
+        var snap = _store.GetSnapshotInternal();
         var rules = snap.Rules;
 
         if (respectQuietHours && rules.QuietHoursEnabled && IsInQuietHours(rules.QuietStartHour, rules.QuietEndHour) && severity != "critical")
         {
-            _store.AddHistory(new AlertHistoryEntry
+            _store.AddHistoryInternal(new AlertHistoryEntry
             {
                 Severity = severity,
                 Title = title,
@@ -154,7 +154,7 @@ public class AlertDispatcherService
         var enabledChannels = snap.Channels.Where(c => c.Enabled).ToList();
         if (enabledChannels.Count == 0)
         {
-            _store.AddHistory(new AlertHistoryEntry
+            _store.AddHistoryInternal(new AlertHistoryEntry
             {
                 Severity = severity,
                 Title = title,
@@ -175,7 +175,7 @@ public class AlertDispatcherService
         }
 
         var summary = string.Join(", ", results);
-        _store.AddHistory(new AlertHistoryEntry
+        _store.AddHistoryInternal(new AlertHistoryEntry
         {
             Severity = severity,
             Title = title,

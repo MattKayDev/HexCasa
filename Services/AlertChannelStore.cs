@@ -90,7 +90,13 @@ public class AlertChannelStore
         Load();
     }
 
-    public AlertConfigDocument GetSnapshot()
+    public AlertConfigDocument GetSnapshot(CasaOsSessionState session)
+    {
+        SessionGuard.RequireAdmin(session, "view alert configuration");
+        return GetSnapshotInternal();
+    }
+
+    internal AlertConfigDocument GetSnapshotInternal()
     {
         lock (_lock)
         {
@@ -99,8 +105,9 @@ public class AlertChannelStore
         }
     }
 
-    public void SaveRules(AlertRulesConfig rules)
+    public void SaveRules(CasaOsSessionState session, AlertRulesConfig rules)
     {
+        SessionGuard.RequireAdmin(session, "save alert rules");
         lock (_lock)
         {
             _doc.Rules = rules;
@@ -108,8 +115,9 @@ public class AlertChannelStore
         }
     }
 
-    public (bool Ok, string Message) UpsertChannel(AlertChannel ch)
+    public (bool Ok, string Message) UpsertChannel(CasaOsSessionState session, AlertChannel ch)
     {
+        SessionGuard.RequireAdmin(session, "manage alert channels");
         ch.Name = ch.Name.Trim();
         ch.Provider = ch.Provider.Trim().ToLowerInvariant();
         ch.EndpointUrl = ch.EndpointUrl.Trim();
@@ -147,8 +155,9 @@ public class AlertChannelStore
         return (true, $"Saved {ch.ProviderDisplayName} channel '{ch.Name}'.");
     }
 
-    public void ToggleChannel(string id, bool enabled)
+    public void ToggleChannel(CasaOsSessionState session, string id, bool enabled)
     {
+        SessionGuard.RequireAdmin(session, "toggle alert channels");
         lock (_lock)
         {
             var ch = _doc.Channels.FirstOrDefault(c => c.Id == id);
@@ -160,8 +169,9 @@ public class AlertChannelStore
         }
     }
 
-    public void DeleteChannel(string id)
+    public void DeleteChannel(CasaOsSessionState session, string id)
     {
+        SessionGuard.RequireAdmin(session, "delete alert channels");
         lock (_lock)
         {
             if (_doc.Channels.RemoveAll(c => c.Id == id) > 0)
@@ -169,7 +179,13 @@ public class AlertChannelStore
         }
     }
 
-    public void AddHistory(AlertHistoryEntry entry)
+    public void AddHistory(CasaOsSessionState session, AlertHistoryEntry entry)
+    {
+        SessionGuard.RequireAdmin(session, "record alert history");
+        AddHistoryInternal(entry);
+    }
+
+    internal void AddHistoryInternal(AlertHistoryEntry entry)
     {
         lock (_lock)
         {
@@ -180,8 +196,9 @@ public class AlertChannelStore
         }
     }
 
-    public void ClearHistory()
+    public void ClearHistory(CasaOsSessionState session)
     {
+        SessionGuard.RequireAdmin(session, "clear alert history");
         lock (_lock)
         {
             _doc.History.Clear();

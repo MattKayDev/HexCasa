@@ -221,6 +221,8 @@ public class CasaOsApiClient : ISystemBackend
     // System Utilization
     public async Task<(bool Ok, string Message)> ChangePasswordAsync(string oldPassword, string newPassword)
     {
+        if (!_session.IsAdmin)
+            return (false, "Administrator privileges are required to change the CasaOS password.");
         if (string.IsNullOrWhiteSpace(oldPassword) || string.IsNullOrWhiteSpace(newPassword))
             return (false, "Both current and new passwords are required.");
         if (newPassword.Length < 6)
@@ -457,6 +459,8 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> PowerActionAsync(string action)
     {
+        if (!_session.IsAdmin)
+            return (false, "Administrator privileges are required for system power actions.");
         // action: "restart" or "off" (CasaOS uses /v1/sys/state/restart and /v1/sys/state/off)
         try
         {
@@ -520,6 +524,8 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> SetAppStatusAsync(string appName, string action)
     {
+        if (!_session.IsAuthenticated || (!_session.IsAdmin && !_session.Permissions.CanManageApps))
+            return (false, "Insufficient permissions to manage apps.");
         // action: "start" | "stop" | "restart"
         try
         {
@@ -542,6 +548,8 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> UninstallAppAsync(string appName)
     {
+        if (!_session.IsAuthenticated || (!_session.IsAdmin && !_session.Permissions.CanManageApps))
+            return (false, "Insufficient permissions to uninstall apps.");
         try
         {
             var resp = await SendAuthorizedAsync(HttpMethod.Delete, $"/v2/app_management/compose/{Uri.EscapeDataString(appName)}");
@@ -605,6 +613,8 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> SaveComposeYamlAsync(string appName, string yaml, bool dryRun = false, bool checkPortConflict = false)
     {
+        if (!_session.IsAuthenticated || (!_session.IsAdmin && !_session.Permissions.CanManageApps))
+            return (false, "Insufficient permissions to edit app configuration.");
         try
         {
             using var content = new StringContent(yaml, Encoding.UTF8, "application/yaml");
@@ -632,6 +642,8 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> UpdateAppImageAsync(string appName)
     {
+        if (!_session.IsAuthenticated || (!_session.IsAdmin && !_session.Permissions.CanManageApps))
+            return (false, "Insufficient permissions to update app images.");
         try
         {
             var resp = await SendAuthorizedAsync(HttpMethod.Patch, $"/v2/app_management/compose/{Uri.EscapeDataString(appName)}");
@@ -776,6 +788,8 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> SyncAppStoresAsync()
     {
+        if (!_session.IsAuthenticated || (!_session.IsAdmin && !_session.Permissions.CanManageApps))
+            return (false, "Insufficient permissions to sync app stores.");
         try
         {
             var resp = await SendAuthorizedAsync(HttpMethod.Post, "/v2/app_management/web/sync/appstore");
@@ -790,6 +804,8 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> InstallStoreAppAsync(StoreApp app)
     {
+        if (!_session.IsAuthenticated || (!_session.IsAdmin && !_session.Permissions.CanManageApps))
+            return (false, "Insufficient permissions to install apps.");
         try
         {
             var composeResp = await SendAuthorizedAsync(HttpMethod.Get, $"/v2/app_management/apps/{Uri.EscapeDataString(app.Id)}/compose");
@@ -956,6 +972,8 @@ public class CasaOsApiClient : ISystemBackend
     public async Task<List<FileSystemEntry>> GetFoldersAsync(string path)
     {
         var list = new List<FileSystemEntry>();
+        if (!_session.IsAuthenticated || !_session.Permissions.IsPathAllowed(path))
+            return list;
         try
         {
             var resp = await SendAuthorizedAsync(HttpMethod.Get, $"/v1/folder?path={Uri.EscapeDataString(path)}");
@@ -994,6 +1012,8 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> CreateFolderAsync(string path)
     {
+        if (!_session.IsAuthenticated || !_session.Permissions.IsPathAllowed(path))
+            return (false, "Access denied to this folder path.");
         try
         {
             var payload = JsonSerializer.Serialize(new { path });
@@ -1011,6 +1031,8 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> CreateFileAsync(string path)
     {
+        if (!_session.IsAuthenticated || !_session.Permissions.IsPathAllowed(path))
+            return (false, "Access denied to this file path.");
         try
         {
             var payload = JsonSerializer.Serialize(new { path });
@@ -1028,6 +1050,8 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Content, string? Error)> GetFileContentAsync(string path)
     {
+        if (!_session.IsAuthenticated || !_session.Permissions.IsPathAllowed(path))
+            return (false, "", "Access denied to this file path.");
         try
         {
             var resp = await SendAuthorizedAsync(HttpMethod.Get, $"/v1/file/content?path={Uri.EscapeDataString(path)}");
@@ -1048,6 +1072,8 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> SaveFileContentAsync(string path, string textContent)
     {
+        if (!_session.IsAuthenticated || !_session.Permissions.IsPathAllowed(path))
+            return (false, "Access denied to this file path.");
         try
         {
             var payload = JsonSerializer.Serialize(new { path, content = textContent });
@@ -1065,6 +1091,12 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> RenamePathAsync(string oldPath, string newPath)
     {
+        if (!_session.IsAuthenticated ||
+            !_session.Permissions.IsPathAllowed(oldPath) ||
+            !_session.Permissions.IsPathAllowed(newPath))
+        {
+            return (false, "Access denied to source or destination path.");
+        }
         try
         {
             var payload = JsonSerializer.Serialize(new { old_path = oldPath, new_path = newPath });
@@ -1082,8 +1114,11 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> DeletePathsAsync(IEnumerable<string> paths)
     {
+        if (!_session.IsAuthenticated) return (false, "Authentication required.");
         var list = paths.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct().ToList();
         if (list.Count == 0) return (false, "No items selected.");
+        if (list.Any(p => !_session.Permissions.IsPathAllowed(p)))
+            return (false, "Access denied to one or more selected paths.");
 
         try
         {
@@ -1102,8 +1137,12 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> OperateFilesAsync(string operation, IEnumerable<string> sourcePaths, string destinationDir, string style = "overwrite")
     {
+        if (!_session.IsAuthenticated || !_session.Permissions.IsPathAllowed(destinationDir))
+            return (false, "Access denied to destination folder.");
         var sources = sourcePaths.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct().ToList();
         if (sources.Count == 0) return (false, "No items selected.");
+        if (sources.Any(p => !_session.Permissions.IsPathAllowed(p)))
+            return (false, "Access denied to one or more source paths.");
 
         try
         {
@@ -1129,6 +1168,8 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> UploadFileAsync(string targetDir, string fileName, Stream fileStream, long size)
     {
+        if (!_session.IsAuthenticated || !_session.Permissions.IsPathAllowed(targetDir))
+            return (false, "Access denied to upload destination.");
         try
         {
             var client = _httpClientFactory.CreateClient("CasaOsFiles");
@@ -1195,6 +1236,8 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> CreateSambaShareAsync(string path, bool anonymous)
     {
+        if (!_session.IsAdmin)
+            return (false, "Administrator privileges are required to create Samba shares.");
         try
         {
             var payload = JsonSerializer.Serialize(new[] { new { path, anonymous } });
@@ -1216,6 +1259,8 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> DeleteSambaShareAsync(string id)
     {
+        if (!_session.IsAdmin)
+            return (false, "Administrator privileges are required to remove Samba shares.");
         try
         {
             var resp = await SendAuthorizedAsync(HttpMethod.Delete, $"/v1/samba/shares/{Uri.EscapeDataString(id)}");
@@ -1247,6 +1292,8 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> InstallCustomComposeAsync(string appName, string yaml, bool dryRun = false)
     {
+        if (!_session.IsAuthenticated || (!_session.IsAdmin && !_session.Permissions.CanManageApps))
+            return (false, "Insufficient permissions to install custom apps.");
         try
         {
             using var content = new StringContent(yaml, Encoding.UTF8, "application/yaml");
@@ -1299,6 +1346,8 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> AddAppStoreSourceAsync(string url)
     {
+        if (!_session.IsAdmin)
+            return (false, "Administrator privileges are required to add App Store sources.");
         try
         {
             var resp = await SendAuthorizedAsync(HttpMethod.Post, $"/v2/app_management/appstore?url={Uri.EscapeDataString(url)}");
@@ -1459,6 +1508,8 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> MountShareAsync(MountRequest req)
     {
+        if (!_session.IsAuthenticated || (!_session.IsAdmin && !_session.Permissions.CanAccessStorage))
+            return (false, "Insufficient permissions to mount storage shares.");
         if (string.IsNullOrWhiteSpace(req.MountName) || string.IsNullOrWhiteSpace(req.Source))
             return (false, "Mount folder name and source are required.");
 
@@ -1527,6 +1578,8 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> UnmountShareAsync(string mountPoint)
     {
+        if (!_session.IsAuthenticated || (!_session.IsAdmin && !_session.Permissions.CanAccessStorage))
+            return (false, "Insufficient permissions to unmount storage shares.");
         try
         {
             var resp = await SendAuthorizedAsync(HttpMethod.Delete, $"/v2/local_storage/mount?mount_point={Uri.EscapeDataString(mountPoint)}");
@@ -1546,6 +1599,8 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> UnmountDiskAsync(string devicePath)
     {
+        if (!_session.IsAuthenticated || (!_session.IsAdmin && !_session.Permissions.CanAccessStorage))
+            return (false, "Insufficient permissions to unmount disks.");
         try
         {
             var payload = JsonSerializer.Serialize(new { path = devicePath });
@@ -1585,6 +1640,8 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> SetUsbAutoMountAsync(bool enabled)
     {
+        if (!_session.IsAuthenticated || (!_session.IsAdmin && !_session.Permissions.CanAccessStorage))
+            return (false, "Insufficient permissions to change USB auto-mount settings.");
         try
         {
             var payload = JsonSerializer.Serialize(new { state = enabled ? "on" : "off" });
@@ -1621,6 +1678,8 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> SetGatewayPortAsync(int newPort)
     {
+        if (!_session.IsAdmin)
+            return (false, "Administrator privileges are required to change the CasaOS Gateway port.");
         if (newPort < 1 || newPort > 65535)
             return (false, "Port must be between 1 and 65535.");
 

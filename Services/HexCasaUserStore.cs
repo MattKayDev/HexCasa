@@ -32,7 +32,7 @@ public class HexCasaUserStore
         _users = Load();
     }
 
-    public void RegisterBackendServiceSession(string serverUrl, string accessToken, string refreshToken)
+    internal void RegisterBackendServiceSession(string serverUrl, string accessToken, string refreshToken)
     {
         if (string.IsNullOrWhiteSpace(accessToken)) return;
         lock (_lock)
@@ -64,8 +64,9 @@ public class HexCasaUserStore
         File.WriteAllText(_usersPath, JsonSerializer.Serialize(_users, JsonOpts));
     }
 
-    public List<HexCasaUser> GetAllUsers()
+    public List<HexCasaUser> GetAllUsers(CasaOsSessionState session)
     {
+        SessionGuard.RequireAdmin(session, "list HexCasa users");
         lock (_lock) return _users.OrderBy(u => u.Username).ToList();
     }
 
@@ -79,8 +80,9 @@ public class HexCasaUserStore
         lock (_lock) return _users.FirstOrDefault(u => u.Username.Equals(username.Trim(), StringComparison.OrdinalIgnoreCase));
     }
 
-    public (bool Ok, string Message) CreateUser(string username, string displayName, string password, HexCasaPermissions permissions)
+    public (bool Ok, string Message) CreateUser(CasaOsSessionState session, string username, string displayName, string password, HexCasaPermissions permissions)
     {
+        SessionGuard.RequireAdmin(session, "create HexCasa users");
         var cleanUser = (username ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(cleanUser) || cleanUser.Length < 2)
             return (false, "Username must be at least 2 characters.");
@@ -108,8 +110,9 @@ public class HexCasaUserStore
         return (true, $"Created HexCasa user '{cleanUser}'.");
     }
 
-    public (bool Ok, string Message) UpdateUser(string id, string displayName, bool isEnabled, HexCasaPermissions permissions, string? newPassword = null)
+    public (bool Ok, string Message) UpdateUser(CasaOsSessionState session, string id, string displayName, bool isEnabled, HexCasaPermissions permissions, string? newPassword = null)
     {
+        SessionGuard.RequireAdmin(session, "update HexCasa users");
         bool shouldRevokeSessions = false;
         lock (_lock)
         {
@@ -142,8 +145,9 @@ public class HexCasaUserStore
         return (true, "User updated.");
     }
 
-    public (bool Ok, string Message) DeleteUser(string id)
+    public (bool Ok, string Message) DeleteUser(CasaOsSessionState session, string id)
     {
+        SessionGuard.RequireAdmin(session, "delete HexCasa users");
         lock (_lock)
         {
             var removed = _users.RemoveAll(u => u.Id == id);

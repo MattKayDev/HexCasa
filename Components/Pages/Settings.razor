@@ -1368,8 +1368,11 @@
             CustomDomain = RemoteAccess.Current.CustomDomain,
             HexCasaInternalPort = RemoteAccess.Current.HexCasaInternalPort > 0 ? RemoteAccess.Current.HexCasaInternalPort : 80
         };
-        _users = UserStore.GetAllUsers();
-        _alertDoc = AlertStore.GetSnapshot();
+        if (Session.IsAdmin)
+        {
+            _users = UserStore.GetAllUsers(Session);
+            _alertDoc = AlertStore.GetSnapshot(Session);
+        }
         _selfUpdateCheck = AppVersion.LastUpdateCheck;
         ReloadDiagLogs(reloadConfig: true);
 
@@ -1443,7 +1446,7 @@
 
     private void SaveRemoteConfig()
     {
-        RemoteAccess.Save(_remoteCfg);
+        RemoteAccess.Save(Session, _remoteCfg);
         SetBanner($"Saved Remote Access settings ({_remoteCfg.ProviderDisplayName}).", false);
     }
 
@@ -1451,7 +1454,7 @@
     {
         _testingRemote = true;
         StateHasChanged();
-        _remoteTestResult = await RemoteAccess.TestPublicUrlAsync(_remoteCfg.PublicUrl);
+        _remoteTestResult = await RemoteAccess.TestPublicUrlAsync(Session, _remoteCfg.PublicUrl);
         _testingRemote = false;
     }
 
@@ -1499,26 +1502,26 @@
         (bool ok, string msg) res;
         if (_editingUserId is null)
         {
-            res = UserStore.CreateUser(_userFormUsername, _userFormDisplayName, _userFormPassword, _userFormPerms);
+            res = UserStore.CreateUser(Session, _userFormUsername, _userFormDisplayName, _userFormPassword, _userFormPerms);
         }
         else
         {
-            res = UserStore.UpdateUser(_editingUserId, _userFormDisplayName, _userFormEnabled, _userFormPerms, _userFormPassword);
+            res = UserStore.UpdateUser(Session, _editingUserId, _userFormDisplayName, _userFormEnabled, _userFormPerms, _userFormPassword);
         }
 
         SetBanner(res.msg, !res.ok);
         if (res.ok)
         {
-            _users = UserStore.GetAllUsers();
+            _users = UserStore.GetAllUsers(Session);
             _showUserModal = false;
         }
     }
 
     private void DeleteUser(HexCasaUser u)
     {
-        var (ok, msg) = UserStore.DeleteUser(u.Id);
+        var (ok, msg) = UserStore.DeleteUser(Session, u.Id);
         SetBanner(msg, !ok);
-        _users = UserStore.GetAllUsers();
+        _users = UserStore.GetAllUsers(Session);
     }
 
     private async Task OnDefaultAppsFilterChangedAsync(ChangeEventArgs e)
@@ -1721,7 +1724,7 @@
 
     private void SaveDiagConfig()
     {
-        DiagLog.SaveConfig(_diagCfg);
+        DiagLog.SaveConfig(Session, _diagCfg);
         DiagLog.LogAction("Settings", $"Updated diagnostic logging (Enabled={_diagCfg.Enabled}, Level={_diagCfg.Level}, Retention={_diagCfg.RetentionDays}d)");
         ReloadDiagLogs(reloadConfig: true);
         SetBanner($"Saved diagnostic logging settings ({_diagCfg.Level}, keeping {_diagCfg.RetentionDays} day(s) of logs).", false);
@@ -1729,12 +1732,12 @@
 
     private void ClearDiagLogs()
     {
-        DiagLog.ClearAllLogs();
+        DiagLog.ClearAllLogs(Session);
         ReloadDiagLogs(reloadConfig: false);
         SetBanner("Cleared all stored diagnostic log files.", false);
     }
 
-    private void ReloadAlerts() => _alertDoc = AlertStore.GetSnapshot();
+    private void ReloadAlerts() => _alertDoc = AlertStore.GetSnapshot(Session);
 
     private void OpenAddAlertChannel()
     {
@@ -1759,7 +1762,7 @@
 
     private void SaveAlertChannel()
     {
-        var (ok, msg) = AlertStore.UpsertChannel(_editingChannel);
+        var (ok, msg) = AlertStore.UpsertChannel(Session, _editingChannel);
         SetBanner(msg, !ok);
         if (ok)
         {
@@ -1770,13 +1773,13 @@
 
     private void ToggleAlertChannel(string id, bool enabled)
     {
-        AlertStore.ToggleChannel(id, enabled);
+        AlertStore.ToggleChannel(Session, id, enabled);
         ReloadAlerts();
     }
 
     private void DeleteAlertChannel(string id)
     {
-        AlertStore.DeleteChannel(id);
+        AlertStore.DeleteChannel(Session, id);
         ReloadAlerts();
         SetBanner("Deleted alert channel.", false);
     }
@@ -1790,7 +1793,7 @@
             "HexCasa Test Alert",
             $"Test notification from HexCasa v{AppVersion.ShortVersion} ({GetServerHost()}). Your {ch.ProviderDisplayName} channel is connected!",
             "info");
-        AlertStore.AddHistory(new AlertHistoryEntry
+        AlertStore.AddHistory(Session, new AlertHistoryEntry
         {
             Severity = "info",
             Title = $"Test Alert ({ch.Name})",
@@ -1804,7 +1807,7 @@
 
     private void SaveAlertRules()
     {
-        AlertStore.SaveRules(_alertDoc.Rules);
+        AlertStore.SaveRules(Session, _alertDoc.Rules);
         ReloadAlerts();
         SetBanner("Saved Smart Alert rules & thresholds.", false);
     }
@@ -1838,7 +1841,7 @@
 
     private void ClearAlertHistory()
     {
-        AlertStore.ClearHistory();
+        AlertStore.ClearHistory(Session);
         ReloadAlerts();
     }
 

@@ -165,8 +165,13 @@ public class StoragePoolService
         return overview;
     }
 
+    private bool HasStoragePermission =>
+        _session.IsAuthenticated && (_session.IsAdmin || _session.Permissions.CanAccessStorage);
+
     public async Task<(bool Ok, string Message)> InstallPackageAsync(string packageName)
     {
+        if (!HasStoragePermission)
+            return (false, "Insufficient permissions to install storage packages.");
         if (packageName != "mergerfs" && packageName != "zfsutils-linux")
             return (false, "Unsupported package.");
 
@@ -185,6 +190,8 @@ public class StoragePoolService
         string createPolicy = "mfs",
         bool persistInFstab = true)
     {
+        if (!HasStoragePermission)
+            return (false, "Insufficient permissions to create MergerFS pools.");
         poolName = poolName.Trim();
         if (!SafeNameRegex.IsMatch(poolName))
             return (false, "Pool name must be 1–32 letters, numbers, hyphens, or underscores.");
@@ -232,6 +239,8 @@ public class StoragePoolService
 
     public async Task<(bool Ok, string Message)> RemoveMergerFsPoolAsync(string mountPoint)
     {
+        if (!HasStoragePermission)
+            return (false, "Insufficient permissions to remove MergerFS pools.");
         if (!IsSafePath(mountPoint)) return (false, "Invalid mount point.");
         var poolName = Path.GetFileName(mountPoint.TrimEnd('/'));
 
@@ -254,6 +263,8 @@ public class StoragePoolService
         string compression = "lz4",
         bool atimeOff = true)
     {
+        if (!HasStoragePermission)
+            return (false, "Insufficient permissions to create ZFS pools.");
         poolName = poolName.Trim().ToLowerInvariant();
         if (!SafeNameRegex.IsMatch(poolName))
             return (false, "ZFS pool name must be 1–32 letters, numbers, hyphens, or underscores.");
@@ -308,6 +319,8 @@ public class StoragePoolService
 
     public async Task<(bool Ok, string Message)> ScrubZfsPoolAsync(string poolName)
     {
+        if (!HasStoragePermission)
+            return (false, "Insufficient permissions to scrub ZFS pools.");
         if (!SafeNameRegex.IsMatch(poolName)) return (false, "Invalid pool name.");
         if (!_ssh.IsConnected) return (false, "Connect the SSH Bridge first.");
         var (ok, _, err) = await _ssh.RunSudoCommandAsync($"zpool scrub '{poolName}'");
@@ -316,6 +329,8 @@ public class StoragePoolService
 
     public async Task<(bool Ok, string Message)> ExportZfsPoolAsync(string poolName)
     {
+        if (!HasStoragePermission)
+            return (false, "Insufficient permissions to export ZFS pools.");
         if (!SafeNameRegex.IsMatch(poolName)) return (false, "Invalid pool name.");
         if (!_ssh.IsConnected) return (false, "Connect the SSH Bridge first.");
         var (ok, _, err) = await _ssh.RunSudoCommandAsync($"zpool export '{poolName}'");
@@ -327,6 +342,8 @@ public class StoragePoolService
         string mountPoint,
         bool persistInFstab = true)
     {
+        if (!HasStoragePermission)
+            return (false, "Insufficient permissions to import disks.");
         mountPoint = mountPoint.Trim().TrimEnd('/');
         if (!IsSafePath(mountPoint)) return (false, "Invalid mount point path.");
         if (!SafeDevRegex.IsMatch(part.DevicePath)) return (false, "Invalid device path.");
@@ -362,6 +379,8 @@ public class StoragePoolService
 
     public async Task<(bool Ok, string Message)> ImportZfsPoolAsync(string poolName, string? mountRoot = null)
     {
+        if (!HasStoragePermission)
+            return (false, "Insufficient permissions to import ZFS pools.");
         if (!SafeNameRegex.IsMatch(poolName)) return (false, "Invalid ZFS pool name.");
 
         if (!_ssh.IsConnected) return (false, "Connect the SSH Bridge first.");
@@ -388,6 +407,8 @@ public class StoragePoolService
         string label,
         bool mountAndPersist = true)
     {
+        if (!HasStoragePermission)
+            return (false, "Insufficient permissions to format disks.");
         devicePath = devicePath.Trim();
         if (!SafeDevRegex.IsMatch(devicePath)) return (false, "Invalid block device path.");
         var cleanFs = fsType.Equals("xfs", StringComparison.OrdinalIgnoreCase) ? "xfs" : "ext4";
@@ -447,10 +468,12 @@ public class StoragePoolService
 
     public async Task<(bool Ok, string Message)> CompressPathsAsync(string baseDir, IEnumerable<string> fullPaths, string archiveName)
     {
+        if (!_session.IsAuthenticated || !_session.Permissions.IsPathAllowed(baseDir))
+            return (false, "Access denied to the target directory.");
         if (!IsSafePath(baseDir))
             return (false, "Invalid base directory path.");
 
-        var list = fullPaths.Where(IsSafePath).Distinct().ToList();
+        var list = fullPaths.Where(p => IsSafePath(p) && _session.Permissions.IsPathAllowed(p)).Distinct().ToList();
         if (list.Count == 0) return (false, "No items selected to compress.");
         var cleanName = Regex.Replace(archiveName.Trim(), @"[^a-zA-Z0-9._-]", "_");
         if (!cleanName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) cleanName += ".zip";
@@ -474,6 +497,12 @@ public class StoragePoolService
 
     public async Task<(bool Ok, string Message)> ExtractArchiveAsync(string archivePath, string destDir)
     {
+        if (!_session.IsAuthenticated ||
+            !_session.Permissions.IsPathAllowed(archivePath) ||
+            !_session.Permissions.IsPathAllowed(destDir))
+        {
+            return (false, "Access denied to archive or destination path.");
+        }
         if (!IsSafePath(archivePath) || !IsSafePath(destDir))
             return (false, "Invalid archive or destination path.");
 

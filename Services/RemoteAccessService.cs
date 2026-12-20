@@ -38,8 +38,9 @@ public class RemoteAccessService
         return new RemoteAccessConfig();
     }
 
-    public void Save(RemoteAccessConfig config)
+    public void Save(CasaOsSessionState session, RemoteAccessConfig config)
     {
+        SessionGuard.RequireAdmin(session, "save remote access settings");
         config.UpdatedAt = DateTime.UtcNow;
         config.PublicUrl = (config.PublicUrl ?? string.Empty).Trim().TrimEnd('/');
         config.CustomDomain = (config.CustomDomain ?? string.Empty).Trim();
@@ -51,8 +52,9 @@ public class RemoteAccessService
         OnChange?.Invoke();
     }
 
-    public async Task<RemoteReachabilityResult> TestPublicUrlAsync(string url)
+    public async Task<RemoteReachabilityResult> TestPublicUrlAsync(CasaOsSessionState session, string url)
     {
+        SessionGuard.RequireAdmin(session, "test remote access URL");
         var result = new RemoteReachabilityResult();
         var clean = (url ?? string.Empty).Trim().TrimEnd('/');
         if (string.IsNullOrWhiteSpace(clean))
