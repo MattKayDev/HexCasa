@@ -1,0 +1,84 @@
+name: Build HexCasa Mobile (iOS IPA & Android APK)
+
+on:
+  push:
+    branches: [ main, feat/mobile-app ]
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/mobile-build.yml'
+  pull_request:
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/mobile-build.yml'
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    name: Build Android (.apk)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install MAUI Android workload
+        run: dotnet workload install maui-android
+
+      - name: Build Android APK
+        run: |
+          dotnet publish mobile/HexCasa.Mobile/HexCasa.Mobile.csproj \
+            -f net10.0-android \
+            -c Release \
+            -p:AndroidPackageFormat=apk \
+            -o artifacts/android
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HexCasa-Mobile-Android-APK
+          path: artifacts/android/*.apk
+          if-no-files-found: error
+
+  build-ios-ipa:
+    name: Build iOS Unsigned (.ipa for SideStore / AltStore)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install MAUI iOS workload
+        run: dotnet workload install maui-ios
+
+      - name: Build unsigned iOS arm64 .app bundle
+        run: |
+          dotnet build mobile/HexCasa.Mobile/HexCasa.Mobile.csproj \
+            -f net10.0-ios \
+            -c Release \
+            -r ios-arm64 \
+            -p:EnableCodeSigning=false \
+            -p:CodesignKey="" \
+            -p:ValidateXcodeVersion=false
+
+      - name: Package Payload into unsigned .ipa
+        run: |
+          APP_BUNDLE=$(find mobile/HexCasa.Mobile/bin/Release/net10.0-ios/ios-arm64 -maxdepth 2 -name "*.app" -type d | head -n 1)
+          echo "Found app bundle: $APP_BUNDLE"
+          mkdir -p artifacts/ios/Payload
+          cp -R "$APP_BUNDLE" artifacts/ios/Payload/
+          cd artifacts/ios
+          zip -r -q HexCasa-Mobile-unsigned.ipa Payload
+          ls -lh HexCasa-Mobile-unsigned.ipa
+
+      - name: Upload iOS Unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HexCasa-Mobile-iOS-Unsigned-IPA
+          path: artifacts/ios/HexCasa-Mobile-unsigned.ipa
+          if-no-files-found: error
