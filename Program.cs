@@ -19,6 +19,7 @@ builder.Services.AddHttpClient("CasaOsFiles", client =>
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddSingleton<AppVersionService>();
 builder.Services.AddSingleton<RemoteAccessService>();
+builder.Services.AddSingleton<LocalSessionTokenStore>();
 builder.Services.AddSingleton<HexCasaUserStore>();
 builder.Services.AddSingleton<WebBookmarkStore>();
 builder.Services.AddSingleton<AlertChannelStore>();

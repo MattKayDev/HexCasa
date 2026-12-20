@@ -10,9 +10,11 @@ public class CasaOsSessionState
 {
     private readonly IJSRuntime _js;
     private readonly HexCasaUserStore _userStore;
+    private readonly LocalSessionTokenStore _localSessions;
     private readonly IHttpContextAccessor _httpAccessor;
     private readonly IHttpClientFactory _httpClientFactory;
     private bool _hydrated;
+    private string? _localSessionToken;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -52,11 +54,13 @@ public class CasaOsSessionState
         IConfiguration config,
         IJSRuntime js,
         HexCasaUserStore userStore,
+        LocalSessionTokenStore localSessions,
         IHttpContextAccessor httpAccessor,
         IHttpClientFactory httpClientFactory)
     {
         _js = js;
         _userStore = userStore;
+        _localSessions = localSessions;
         _httpAccessor = httpAccessor;
         _httpClientFactory = httpClientFactory;
         IsRemoteConnection = HexCasaUserStore.IsRemoteRequest(httpAccessor.HttpContext);
@@ -110,25 +114,39 @@ public class CasaOsSessionState
             var savedToken = await _js.InvokeAsync<string?>("localStorage.getItem", "hexcasa_access_token");
             var savedRefresh = await _js.InvokeAsync<string?>("localStorage.getItem", "hexcasa_refresh_token");
             var savedUser = await _js.InvokeAsync<string?>("localStorage.getItem", "hexcasa_username");
-            var savedLocalId = await _js.InvokeAsync<string?>("localStorage.getItem", "hexcasa_local_user_id");
+            var savedLocalSession = await _js.InvokeAsync<string?>("localStorage.getItem", "hexcasa_local_session");
             var savedTheme = await _js.InvokeAsync<string?>("localStorage.getItem", "hexcasa_theme");
 
-            // Proactively purge any legacy Demo Mode key from previous versions
+            // Proactively purge legacy Demo Mode and raw local user ID keys from previous versions
             await SafeRemoveStorageAsync("hexcasa_demo");
+            await SafeRemoveStorageAsync("hexcasa_local_user_id");
 
-            if (!string.IsNullOrWhiteSpace(savedLocalId))
+            if (!string.IsNullOrWhiteSpace(savedLocalSession))
             {
-                var localUser = _userStore.GetById(savedLocalId);
-                if (localUser is not null && localUser.IsEnabled &&
-                    (!IsRemoteConnection || localUser.Permissions.IsAdmin || localUser.Permissions.CanAccessRemote))
+                if (_localSessions.TryValidate(savedLocalSession, out var userId))
                 {
-                    IsHexCasaLocalUser = true;
-                    HexCasaUserId = localUser.Id;
-                    Username = localUser.Username;
-                    DisplayName = localUser.DisplayName;
-                    Permissions = localUser.Permissions;
-                    AccessToken = _userStore.BackendServiceAccessToken;
-                    RefreshToken = _userStore.BackendServiceRefreshToken;
+                    var localUser = _userStore.GetById(userId);
+                    if (localUser is not null && localUser.IsEnabled &&
+                        (!IsRemoteConnection || localUser.Permissions.IsAdmin || localUser.Permissions.CanAccessRemote))
+                    {
+                        _localSessionToken = savedLocalSession;
+                        IsHexCasaLocalUser = true;
+                        HexCasaUserId = localUser.Id;
+                        Username = localUser.Username;
+                        DisplayName = localUser.DisplayName;
+                        Permissions = localUser.Permissions;
+                        AccessToken = _userStore.BackendServiceAccessToken;
+                        RefreshToken = _userStore.BackendServiceRefreshToken;
+                    }
+                    else
+                    {
+                        _localSessions.RevokeToken(savedLocalSession);
+                        await SafeRemoveStorageAsync("hexcasa_local_session");
+                    }
+                }
+                else
+                {
+                    await SafeRemoveStorageAsync("hexcasa_local_session");
                 }
             }
             else if (!string.IsNullOrWhiteSpace(savedToken))
@@ -216,6 +234,12 @@ public class CasaOsSessionState
 
     public async Task SetAuthenticatedAsync(string serverUrl, string username, string accessToken, string refreshToken, long expiresAt)
     {
+        if (!string.IsNullOrWhiteSpace(_localSessionToken))
+        {
+            _localSessions.RevokeToken(_localSessionToken);
+            _localSessionToken = null;
+        }
+
         ServerUrl = ResolveTargetServerUrl(serverUrl);
         Username = username;
         DisplayName = username;
@@ -233,6 +257,7 @@ public class CasaOsSessionState
         await SafeSetStorageAsync("hexcasa_access_token", AccessToken);
         await SafeSetStorageAsync("hexcasa_refresh_token", RefreshToken);
         await SafeSetStorageAsync("hexcasa_username", Username);
+        await SafeRemoveStorageAsync("hexcasa_local_session");
         await SafeRemoveStorageAsync("hexcasa_local_user_id");
         await SafeRemoveStorageAsync("hexcasa_demo");
 
@@ -242,6 +267,12 @@ public class CasaOsSessionState
 
     public async Task SetHexCasaUserAuthenticatedAsync(string serverUrl, HexCasaUser user)
     {
+        if (!string.IsNullOrWhiteSpace(_localSessionToken))
+            _localSessions.RevokeToken(_localSessionToken);
+
+        var sessionToken = _localSessions.Issue(user.Id);
+        _localSessionToken = sessionToken;
+
         ServerUrl = ResolveTargetServerUrl(serverUrl);
         Username = user.Username;
         DisplayName = user.DisplayName;
@@ -253,9 +284,11 @@ public class CasaOsSessionState
 
         if (AllowCustomServerUrl)
             await SafeSetStorageAsync("hexcasa_server_url", ServerUrl);
-        await SafeSetStorageAsync("hexcasa_local_user_id", user.Id);
+        await SafeSetStorageAsync("hexcasa_local_session", sessionToken);
         await SafeSetStorageAsync("hexcasa_username", user.Username);
+        await SafeRemoveStorageAsync("hexcasa_local_user_id");
         await SafeRemoveStorageAsync("hexcasa_access_token");
+        await SafeRemoveStorageAsync("hexcasa_refresh_token");
         await SafeRemoveStorageAsync("hexcasa_demo");
 
         AddNotification("Signed In", $"Welcome back, {user.DisplayName}!", "success");
@@ -274,6 +307,14 @@ public class CasaOsSessionState
 
     public async Task SignOutAsync()
     {
+        if (!string.IsNullOrWhiteSpace(HexCasaUserId))
+            _localSessions.RevokeUser(HexCasaUserId);
+        if (!string.IsNullOrWhiteSpace(_localSessionToken))
+        {
+            _localSessions.RevokeToken(_localSessionToken);
+            _localSessionToken = null;
+        }
+
         AccessToken = string.Empty;
         RefreshToken = string.Empty;
         ExpiresAt = 0;
@@ -286,6 +327,7 @@ public class CasaOsSessionState
         await SafeRemoveStorageAsync("hexcasa_access_token");
         await SafeRemoveStorageAsync("hexcasa_refresh_token");
         await SafeRemoveStorageAsync("hexcasa_username");
+        await SafeRemoveStorageAsync("hexcasa_local_session");
         await SafeRemoveStorageAsync("hexcasa_local_user_id");
         await SafeRemoveStorageAsync("hexcasa_demo");
 
