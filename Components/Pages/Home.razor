@@ -1,6 +1,7 @@
 ﻿@page "/"
 @inject CasaOsSessionState Session
 @inject ISystemBackend Api
+@inject HealthAlertEvaluator AlertEvaluator
 @inject NavigationManager Nav
 @implements IDisposable
 
@@ -555,6 +556,7 @@
             {
                 if (!Session.IsAuthenticated) break;
                 _util = await Api.GetUtilizationAsync();
+                _ = AlertEvaluator.EvaluateAsync(_util, _volumes, null, _apps);
                 await InvokeAsync(StateHasChanged);
             }
         }

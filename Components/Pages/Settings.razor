@@ -5,6 +5,9 @@
 @inject HexCasaUserStore UserStore
 @inject SshDriveControlService SshBridge
 @inject AppVersionService AppVersion
+@inject AlertChannelStore AlertStore
+@inject AlertDispatcherService AlertDispatcher
+@inject HealthAlertEvaluator AlertEvaluator
 @inject NavigationManager Nav
 
 @if (!Session.Permissions.IsAdmin)
@@ -27,6 +30,7 @@
             <button class="tab-btn @(_tab == "general" ? "active" : "")" @onclick='() => _tab = "general"'>General</button>
             <button class="tab-btn @(_tab == "remote" ? "active" : "")" @onclick='() => _tab = "remote"'>Remote Access</button>
             <button class="tab-btn @(_tab == "users" ? "active" : "")" @onclick='() => _tab = "users"'>Users &amp; Access (@_users.Count)</button>
+            <button class="tab-btn @(_tab == "alerts" ? "active" : "")" @onclick='() => { _tab = "alerts"; ReloadAlerts(); }'>Alerts &amp; Webhooks (@_alertDoc.Channels.Count)</button>
         </div>
     </div>
 
@@ -500,7 +504,278 @@
             }
         </div>
     }
+    else if (_tab == "alerts")
+    {
+        <div class="hex-grid-2">
+            @* Notification Channels *@
+            <div class="hex-card">
+                <div class="hex-card-header">
+                    <div>
+                        <h2 class="hex-card-title">Alert Channels</h2>
+                        <p class="hex-card-subtitle">Discord, Pushover, ntfy, or custom JSON webhooks</p>
+                    </div>
+                    <button class="btn btn-sm btn-primary" @onclick="OpenAddAlertChannel">+ Add Channel</button>
+                </div>
+
+                @if (_alertDoc.Channels.Count == 0)
+                {
+                    <div style="text-align:center; padding:28px 14px; color:var(--text-secondary); font-size:13px;">
+                        <div style="margin-bottom:10px;">No alert channels configured yet.</div>
+                        <button class="btn btn-sm btn-primary" @onclick="OpenAddAlertChannel">+ Add Discord / Pushover / ntfy</button>
+                    </div>
+                }
+                else
+                {
+                    <div style="display:flex; flex-direction:column; gap:10px;">
+                        @foreach (var ch in _alertDoc.Channels)
+                        {
+                            <div style="padding:14px; border-radius:12px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); display:flex; flex-direction:column; gap:8px;">
+                                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                                    <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+                                        <strong style="font-size:14px;">@ch.Name</strong>
+                                        <span class="badge badge-purple">@ch.ProviderDisplayName</span>
+                                    </div>
+                                    <label class="hex-switch" style="width:38px; height:21px;">
+                                        <input type="checkbox" checked="@ch.Enabled" @onchange="(e) => ToggleAlertChannel(ch.Id, e.Value is bool b && b)" />
+                                        <span class="hex-switch-slider"></span>
+                                    </label>
+                                </div>
+                                <div class="mono" style="font-size:11.5px; color:var(--text-muted); word-break:break-all;">
+                                    @(ch.Provider == "pushover" ? $"Pushover User: {ch.UserKeyOrSecret[..Math.Min(6, ch.UserKeyOrSecret.Length)]}•••" :
+                                      ch.Provider == "ntfy" ? $"{ch.EndpointUrl.TrimEnd('/')}/{ch.TokenOrTopic}" :
+                                      ch.EndpointUrl)
+                                </div>
+                                <div style="display:flex; gap:6px; flex-wrap:wrap; padding-top:6px; border-top:1px solid var(--border-subtle);">
+                                    <button class="btn btn-sm btn-primary" disabled="@(_testingChannelId == ch.Id)" @onclick="() => TestAlertChannelAsync(ch)">
+                                        @(_testingChannelId == ch.Id ? "Sending..." : "Send Test")
+                                    </button>
+                                    <button class="btn btn-sm" @onclick="() => OpenEditAlertChannel(ch)">Edit</button>
+                                    <button class="btn btn-sm btn-danger" @onclick="() => DeleteAlertChannel(ch.Id)">Delete</button>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+
+            @* Health Rules & Thresholds *@
+            <div class="hex-card">
+                <div class="hex-card-header">
+                    <div>
+                        <h2 class="hex-card-title">Health Rules &amp; Thresholds</h2>
+                        <p class="hex-card-subtitle">Automatic checks with per-alert cooldown anti-spam</p>
+                    </div>
+                    <label class="hex-switch">
+                        <input type="checkbox" @bind="_alertDoc.Rules.Enabled" />
+                        <span class="hex-switch-slider"></span>
+                    </label>
+                </div>
+
+                <div style="display:flex; flex-direction:column; gap:10px;">
+                    <div class="hex-pref-row">
+                        <label style="display:flex; align-items:center; gap:8px; font-size:13px;">
+                            <input type="checkbox" @bind="_alertDoc.Rules.CpuAlertEnabled" />
+                            High CPU Alert (%)
+                        </label>
+                        <input class="hex-input mono" type="number" min="50" max="100" style="width:82px; padding:6px 10px;" @bind="_alertDoc.Rules.CpuThresholdPercent" />
+                    </div>
+
+                    <div class="hex-pref-row">
+                        <label style="display:flex; align-items:center; gap:8px; font-size:13px;">
+                            <input type="checkbox" @bind="_alertDoc.Rules.MemAlertEnabled" />
+                            High Memory Alert (%)
+                        </label>
+                        <input class="hex-input mono" type="number" min="50" max="100" style="width:82px; padding:6px 10px;" @bind="_alertDoc.Rules.MemThresholdPercent" />
+                    </div>
+
+                    <div class="hex-pref-row">
+                        <label style="display:flex; align-items:center; gap:8px; font-size:13px;">
+                            <input type="checkbox" @bind="_alertDoc.Rules.DiskAlertEnabled" />
+                            Low Disk Space Alert (% full)
+                        </label>
+                        <input class="hex-input mono" type="number" min="50" max="99" style="width:82px; padding:6px 10px;" @bind="_alertDoc.Rules.DiskThresholdPercent" />
+                    </div>
+
+                    <div class="hex-pref-row">
+                        <label style="display:flex; align-items:center; gap:8px; font-size:13px;">
+                            <input type="checkbox" @bind="_alertDoc.Rules.TempAlertEnabled" />
+                            High Drive Temp Alert (°C)
+                        </label>
+                        <input class="hex-input mono" type="number" min="35" max="80" style="width:82px; padding:6px 10px;" @bind="_alertDoc.Rules.TempThresholdCelsius" />
+                    </div>
+
+                    <div class="hex-pref-row">
+                        <label style="display:flex; align-items:center; gap:8px; font-size:13px;">
+                            <input type="checkbox" @bind="_alertDoc.Rules.StoppedAppAlertEnabled" />
+                            Alert When a Running App Stops
+                        </label>
+                        <span class="badge badge-muted">Auto</span>
+                    </div>
+
+                    <div class="hex-grid-2" style="margin-top:4px;">
+                        <div>
+                            <label class="hex-label">Check Interval (min)</label>
+                            <input class="hex-input mono" type="number" min="1" max="60" @bind="_alertDoc.Rules.CheckIntervalMinutes" />
+                        </div>
+                        <div>
+                            <label class="hex-label">Repeat Cooldown (min)</label>
+                            <input class="hex-input mono" type="number" min="1" max="1440" @bind="_alertDoc.Rules.CooldownMinutes" />
+                        </div>
+                    </div>
+
+                    <div class="hex-pref-row" style="margin-top:4px;">
+                        <label style="display:flex; align-items:center; gap:8px; font-size:13px;">
+                            <input type="checkbox" @bind="_alertDoc.Rules.QuietHoursEnabled" />
+                            Quiet Hours (suppress non-critical)
+                        </label>
+                        <div style="display:flex; align-items:center; gap:6px;">
+                            <input class="hex-input mono" type="number" min="0" max="23" style="width:58px; padding:5px 8px;" @bind="_alertDoc.Rules.QuietStartHour" />
+                            <span style="font-size:12px; color:var(--text-muted);">to</span>
+                            <input class="hex-input mono" type="number" min="0" max="23" style="width:58px; padding:5px 8px;" @bind="_alertDoc.Rules.QuietEndHour" />
+                        </div>
+                    </div>
+
+                    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:6px;">
+                        <button class="btn btn-primary" @onclick="SaveAlertRules">Save Rules</button>
+                        <button class="btn" disabled="@_runningHealthCheck" @onclick="RunHealthCheckNowAsync">
+                            @(_runningHealthCheck ? "Checking..." : "Run Health Check Now")
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        @* Recent Alert Delivery Log *@
+        <div class="hex-card">
+            <div class="hex-card-header">
+                <div>
+                    <h2 class="hex-card-title">Recent Alert History (@_alertDoc.History.Count)</h2>
+                    <p class="hex-card-subtitle">Triggered warnings, test pings, and channel delivery status</p>
+                </div>
+                @if (_alertDoc.History.Count > 0)
+                {
+                    <button class="btn btn-sm btn-ghost" @onclick="ClearAlertHistory">Clear History</button>
+                }
+            </div>
+
+            @if (_alertDoc.History.Count == 0)
+            {
+                <div style="padding:18px 0; color:var(--text-muted); font-size:13px;">No alerts triggered yet. Add a channel above and click <strong>Send Test</strong> to verify delivery.</div>
+            }
+            else
+            {
+                <div style="overflow-x:auto;">
+                    <table class="hex-table">
+                        <thead>
+                            <tr>
+                                <th>Time</th>
+                                <th>Severity</th>
+                                <th>Alert</th>
+                                <th>Delivery</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var h in _alertDoc.History.Take(20))
+                            {
+                                <tr>
+                                    <td class="mono" style="font-size:12px; white-space:nowrap;">@h.Timestamp.ToString("MM-dd HH:mm:ss")</td>
+                                    <td>
+                                        <span class="badge @(h.Severity == "critical" ? "badge-amber" : h.Severity == "warning" ? "badge-purple" : "badge-green")">
+                                            @h.Severity.ToUpperInvariant()
+                                        </span>
+                                    </td>
+                                    <td>
+                                        <div style="font-weight:600; font-size:13px;">@h.Title</div>
+                                        <div style="font-size:12px; color:var(--text-secondary);">@h.Message</div>
+                                    </td>
+                                    <td class="mono" style="font-size:11.5px; color:var(--text-secondary);">@h.DeliverySummary</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    }
 </div>
+
+@* Add / Edit Alert Channel Modal *@
+@if (_showAlertChannelModal)
+{
+    <div class="hex-overlay" @onclick="() => _showAlertChannelModal = false">
+        <div class="hex-modal" style="max-width:520px; width:94%;" @onclick:stopPropagation="true">
+            <div style="padding:18px 22px; border-bottom:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center;">
+                <strong style="font-size:16px;">@(_editingChannel.Name is { Length: > 0 } ? $"Edit Channel — {_editingChannel.Name}" : "Add Alert Channel")</strong>
+                <button class="btn btn-sm btn-ghost" @onclick="() => _showAlertChannelModal = false">Close</button>
+            </div>
+            <div style="padding:18px 22px; display:flex; flex-direction:column; gap:14px;">
+                <div class="hex-grid-2">
+                    <div>
+                        <label class="hex-label">Channel Name</label>
+                        <input class="hex-input" @bind="_editingChannel.Name" @bind:event="oninput" placeholder="e.g. Homelab Discord" />
+                    </div>
+                    <div>
+                        <label class="hex-label">Provider</label>
+                        <select class="hex-input" @bind="_editingChannel.Provider">
+                            <option value="discord">Discord Webhook</option>
+                            <option value="pushover">Pushover (iOS / Android)</option>
+                            <option value="ntfy">ntfy (Self-Hosted / ntfy.sh)</option>
+                            <option value="webhook">Custom JSON Webhook</option>
+                        </select>
+                    </div>
+                </div>
+
+                @if (_editingChannel.Provider is "discord" or "webhook")
+                {
+                    <div>
+                        <label class="hex-label">@(_editingChannel.Provider == "discord" ? "Discord Webhook URL" : "Webhook Endpoint URL (HTTP POST)")</label>
+                        <input class="hex-input mono" @bind="_editingChannel.EndpointUrl" @bind:event="oninput"
+                               placeholder="@(_editingChannel.Provider == "discord" ? "https://discord.com/api/webhooks/..." : "https://hooks.example.com/hexcasa")" />
+                    </div>
+                    @if (_editingChannel.Provider == "webhook")
+                    {
+                        <div>
+                            <label class="hex-label">Optional Bearer Token</label>
+                            <input class="hex-input mono" type="password" @bind="_editingChannel.UserKeyOrSecret" placeholder="Optional Authorization Bearer token" />
+                        </div>
+                    }
+                }
+                else if (_editingChannel.Provider == "pushover")
+                {
+                    <div>
+                        <label class="hex-label">Pushover App API Token</label>
+                        <input class="hex-input mono" type="password" @bind="_editingChannel.TokenOrTopic" @bind:event="oninput" placeholder="a..." />
+                    </div>
+                    <div>
+                        <label class="hex-label">Pushover User Key</label>
+                        <input class="hex-input mono" @bind="_editingChannel.UserKeyOrSecret" @bind:event="oninput" placeholder="u..." />
+                    </div>
+                }
+                else if (_editingChannel.Provider == "ntfy")
+                {
+                    <div class="hex-grid-2">
+                        <div>
+                            <label class="hex-label">ntfy Server URL</label>
+                            <input class="hex-input mono" @bind="_editingChannel.EndpointUrl" placeholder="https://ntfy.sh" />
+                        </div>
+                        <div>
+                            <label class="hex-label">Topic Name</label>
+                            <input class="hex-input mono" @bind="_editingChannel.TokenOrTopic" @bind:event="oninput" placeholder="my-hexcasa-alerts" />
+                        </div>
+                    </div>
+                    <div>
+                        <label class="hex-label">Access Token (optional)</label>
+                        <input class="hex-input mono" type="password" @bind="_editingChannel.UserKeyOrSecret" placeholder="tk_..." />
+                    </div>
+                }
+            </div>
+            <div style="padding:14px 22px; border-top:1px solid var(--border-subtle); display:flex; justify-content:flex-end; gap:10px; background:var(--bg-surface-2);">
+                <button class="btn" @onclick="() => _showAlertChannelModal = false">Cancel</button>
+                <button class="btn btn-primary" @onclick="SaveAlertChannel">Save Channel</button>
+            </div>
+        </div>
+    </div>
+}
 
 @* Create / Edit HexCasa User Modal *@
 @if (_showUserModal)
@@ -693,6 +968,13 @@
     private bool _testingRemote;
     private RemoteReachabilityResult? _remoteTestResult;
 
+    // Alerts & Webhooks state
+    private AlertConfigDocument _alertDoc = new();
+    private bool _showAlertChannelModal;
+    private AlertChannel _editingChannel = new();
+    private string? _testingChannelId;
+    private bool _runningHealthCheck;
+
     // Users & RBAC state
     private List<HexCasaUser> _users = new();
     private bool _showUserModal;
@@ -717,6 +999,7 @@
             HexCasaInternalPort = RemoteAccess.Current.HexCasaInternalPort > 0 ? RemoteAccess.Current.HexCasaInternalPort : 80
         };
         _users = UserStore.GetAllUsers();
+        _alertDoc = AlertStore.GetSnapshot();
 
         if (Session.IsAuthenticated && Session.Permissions.IsAdmin)
         {
@@ -946,6 +1229,114 @@
             ? $"Triggered image pull for '{containerName}' on CasaOS. Wait ~20 seconds and refresh to load the newest HexCasa build."
             : $"Could not update '{containerName}' via CasaOS ({msg}). If installed via OS installer, run: docker compose -f /opt/hexcasa/docker-compose.yml pull && docker compose -f /opt/hexcasa/docker-compose.yml up -d",
             !ok);
+    }
+
+    private void ReloadAlerts() => _alertDoc = AlertStore.GetSnapshot();
+
+    private void OpenAddAlertChannel()
+    {
+        _editingChannel = new AlertChannel { Provider = "discord", EndpointUrl = "", Enabled = true };
+        _showAlertChannelModal = true;
+    }
+
+    private void OpenEditAlertChannel(AlertChannel ch)
+    {
+        _editingChannel = new AlertChannel
+        {
+            Id = ch.Id,
+            Name = ch.Name,
+            Provider = ch.Provider,
+            Enabled = ch.Enabled,
+            EndpointUrl = ch.EndpointUrl,
+            TokenOrTopic = ch.TokenOrTopic,
+            UserKeyOrSecret = ch.UserKeyOrSecret
+        };
+        _showAlertChannelModal = true;
+    }
+
+    private void SaveAlertChannel()
+    {
+        var (ok, msg) = AlertStore.UpsertChannel(_editingChannel);
+        SetBanner(msg, !ok);
+        if (ok)
+        {
+            _showAlertChannelModal = false;
+            ReloadAlerts();
+        }
+    }
+
+    private void ToggleAlertChannel(string id, bool enabled)
+    {
+        AlertStore.ToggleChannel(id, enabled);
+        ReloadAlerts();
+    }
+
+    private void DeleteAlertChannel(string id)
+    {
+        AlertStore.DeleteChannel(id);
+        ReloadAlerts();
+        SetBanner("Deleted alert channel.", false);
+    }
+
+    private async Task TestAlertChannelAsync(AlertChannel ch)
+    {
+        _testingChannelId = ch.Id;
+        StateHasChanged();
+        var (ok, msg) = await AlertDispatcher.SendToChannelAsync(
+            ch,
+            "HexCasa Test Alert",
+            $"Test notification from HexCasa v{AppVersion.ShortVersion} ({GetServerHost()}). Your {ch.ProviderDisplayName} channel is connected!",
+            "info");
+        AlertStore.AddHistory(new AlertHistoryEntry
+        {
+            Severity = "info",
+            Title = $"Test Alert ({ch.Name})",
+            Message = msg,
+            DeliverySummary = ok ? $"✓ {ch.Name}" : $"✗ {ch.Name}"
+        });
+        _testingChannelId = null;
+        ReloadAlerts();
+        SetBanner(msg, !ok);
+    }
+
+    private void SaveAlertRules()
+    {
+        AlertStore.SaveRules(_alertDoc.Rules);
+        ReloadAlerts();
+        SetBanner("Saved Smart Alert rules & thresholds.", false);
+    }
+
+    private async Task RunHealthCheckNowAsync()
+    {
+        _runningHealthCheck = true;
+        StateHasChanged();
+        try
+        {
+            var utilTask = Api.GetUtilizationAsync();
+            var volTask = Api.GetStorageVolumesAsync();
+            var diskTask = Api.GetDisksAsync();
+            var appsTask = Api.GetInstalledAppsAsync();
+            await Task.WhenAll(utilTask, volTask, diskTask, appsTask);
+
+            var fired = await AlertEvaluator.EvaluateAsync(
+                utilTask.Result, volTask.Result, diskTask.Result, appsTask.Result, manualRun: true);
+            ReloadAlerts();
+            SetBanner(
+                fired.Count == 0
+                    ? "Health check passed — all metrics are within your configured thresholds."
+                    : $"Health check triggered {fired.Count} alert(s): {string.Join(" | ", fired)}",
+                fired.Count > 0);
+        }
+        finally
+        {
+            _runningHealthCheck = false;
+        }
+    }
+
+    private void ClearAlertHistory()
+    {
+        AlertStore.ClearHistory();
+        ReloadAlerts();
     }
 
     private void SetBanner(string msg, bool isError)
