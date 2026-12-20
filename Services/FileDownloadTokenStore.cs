@@ -7,7 +7,6 @@ public record FileTransferGrant(
     string ServerUrl,
     string AccessToken,
     string FilePath,
-    bool IsDemoMode,
     DateTime ExpiresAtUtc);
 
 /// <summary>
@@ -27,7 +26,6 @@ public class FileDownloadTokenStore
             session.ServerUrl.TrimEnd('/'),
             session.AccessToken,
             filePath,
-            session.IsDemoMode,
             DateTime.UtcNow.Add(ttl ?? TimeSpan.FromMinutes(3)));
         return token;
     }

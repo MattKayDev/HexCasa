@@ -44,7 +44,7 @@ public class CasaOsApiClient : ISystemBackend
 
     private string BuildUrl(string path, string? overrideBaseUrl = null)
     {
-        var baseUrl = CasaOsSessionState.NormalizeUrl(overrideBaseUrl ?? _session.ServerUrl);
+        var baseUrl = _session.ResolveTargetServerUrl(overrideBaseUrl ?? _session.ServerUrl);
         return $"{baseUrl}{(path.StartsWith('/') ? path : "/" + path)}";
     }
 
@@ -226,9 +226,6 @@ public class CasaOsApiClient : ISystemBackend
         if (newPassword.Length < 6)
             return (false, "New password must be at least 6 characters.");
 
-        if (_session.IsDemoMode)
-            return (true, "CasaOS password updated (Demo).");
-
         try
         {
             var payload = JsonSerializer.Serialize(new { old_password = oldPassword, password = newPassword });
@@ -250,8 +247,6 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<SystemUtilization> GetUtilizationAsync()
     {
-        if (_session.IsDemoMode) return DemoDataProvider.GetUtilization();
-
         var util = new SystemUtilization { UpdatedAt = DateTime.Now };
         try
         {
@@ -373,8 +368,6 @@ public class CasaOsApiClient : ISystemBackend
     public async Task<DiskUtilization> GetSystemDiskAsync()
     {
         var d = new DiskUtilization();
-        if (_session.IsDemoMode)
-            return DemoDataProvider.GetUtilization().SysDisk;
 
         // Primary: CasaOS 0.4.x reports root (/) disk usage inside /v1/sys/utilization (sys_disk / disk)
         // whereas /v1/sys/disk returns 404 on CasaOS 0.4.15.
@@ -420,8 +413,6 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<HardwareInfo> GetHardwareInfoAsync()
     {
-        if (_session.IsDemoMode) return DemoDataProvider.GetHardwareInfo();
-
         var hw = new HardwareInfo();
         try
         {
@@ -448,11 +439,6 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<string> GetSystemLogsAsync()
     {
-        if (_session.IsDemoMode)
-        {
-            return "[INFO] CasaOS Gateway listening on :80\n[INFO] CasaOS-AppManagement healthy (6 compose apps)\n[INFO] CasaOS-LocalStorage healthy (2 volumes mounted)\n[INFO] HexCasa Web UI connected in Demo Mode";
-        }
-
         try
         {
             var resp = await SendAuthorizedAsync(HttpMethod.Get, "/v1/sys/logs");
@@ -472,12 +458,6 @@ public class CasaOsApiClient : ISystemBackend
     public async Task<(bool Ok, string Message)> PowerActionAsync(string action)
     {
         // action: "restart" or "off" (CasaOS uses /v1/sys/state/restart and /v1/sys/state/off)
-        if (_session.IsDemoMode)
-        {
-            _session.AddNotification("Power Action (Demo)", $"Simulated system {action} command.", "warning");
-            return (true, $"Demo: simulated system {action}.");
-        }
-
         try
         {
             var resp = await SendAuthorizedAsync(HttpMethod.Put, $"/v1/sys/state/{action}");
@@ -497,8 +477,6 @@ public class CasaOsApiClient : ISystemBackend
     // Apps
     public async Task<List<InstalledApp>> GetInstalledAppsAsync()
     {
-        if (_session.IsDemoMode) return DemoDataProvider.GetInstalledApps();
-
         var apps = new List<InstalledApp>();
         try
         {
@@ -543,13 +521,6 @@ public class CasaOsApiClient : ISystemBackend
     public async Task<(bool Ok, string Message)> SetAppStatusAsync(string appName, string action)
     {
         // action: "start" | "stop" | "restart"
-        if (_session.IsDemoMode)
-        {
-            DemoDataProvider.SetDemoAppStatus(appName, action);
-            _session.AddNotification("App Updated", $"{appName}: {action} completed (Demo)", "success");
-            return (true, "OK");
-        }
-
         try
         {
             var payload = JsonSerializer.Serialize(action);
@@ -571,13 +542,6 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> UninstallAppAsync(string appName)
     {
-        if (_session.IsDemoMode)
-        {
-            DemoDataProvider.UninstallDemoApp(appName);
-            _session.AddNotification("App Removed", $"Uninstalled {appName} (Demo)", "info");
-            return (true, "OK");
-        }
-
         try
         {
             var resp = await SendAuthorizedAsync(HttpMethod.Delete, $"/v2/app_management/compose/{Uri.EscapeDataString(appName)}");
@@ -597,11 +561,6 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<string> GetAppLogsAsync(string appName)
     {
-        if (_session.IsDemoMode)
-        {
-            return $"[{DateTime.Now:HH:mm:ss}] {appName} container started\n[{DateTime.Now:HH:mm:ss}] Listening for incoming connections\n[{DateTime.Now:HH:mm:ss}] Health check passed (200 OK)";
-        }
-
         try
         {
             var resp = await SendAuthorizedAsync(HttpMethod.Get, $"/v2/app_management/compose/{Uri.EscapeDataString(appName)}/logs?lines=120");
@@ -624,11 +583,6 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Yaml, string? Error)> GetComposeYamlAsync(string appName)
     {
-        if (_session.IsDemoMode)
-        {
-            return (true, DemoDataProvider.GetDemoComposeYaml(appName), null);
-        }
-
         try
         {
             var resp = await SendAuthorizedAsync(
@@ -651,16 +605,6 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> SaveComposeYamlAsync(string appName, string yaml, bool dryRun = false, bool checkPortConflict = false)
     {
-        if (_session.IsDemoMode)
-        {
-            if (!dryRun)
-            {
-                DemoDataProvider.SaveDemoComposeYaml(appName, yaml);
-                _session.AddNotification("App Settings Saved", $"Updated {appName} configuration (Demo).", "success");
-            }
-            return (true, dryRun ? "Compose YAML is valid (Demo)." : $"Saved and applied settings for {appName} (Demo).");
-        }
-
         try
         {
             using var content = new StringContent(yaml, Encoding.UTF8, "application/yaml");
@@ -686,17 +630,8 @@ public class CasaOsApiClient : ISystemBackend
         }
     }
 
-    private static readonly HashSet<string> DemoUpdatedApps = new(StringComparer.OrdinalIgnoreCase);
-
     public async Task<(bool Ok, string Message)> UpdateAppImageAsync(string appName)
     {
-        if (_session.IsDemoMode)
-        {
-            DemoUpdatedApps.Add(appName);
-            _session.AddNotification("App Image Updated", $"{appName} updated to latest image (Demo).", "success");
-            return (true, $"{appName} updated to the latest image (Demo).");
-        }
-
         try
         {
             var resp = await SendAuthorizedAsync(HttpMethod.Patch, $"/v2/app_management/compose/{Uri.EscapeDataString(appName)}");
@@ -718,12 +653,6 @@ public class CasaOsApiClient : ISystemBackend
     public async Task<Dictionary<string, string>> GetUpgradableAppsAsync()
     {
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (_session.IsDemoMode)
-        {
-            if (!DemoUpdatedApps.Contains("plex")) result["plex"] = "idle";
-            if (!DemoUpdatedApps.Contains("immich")) result["immich"] = "idle";
-            return result;
-        }
 
         try
         {
@@ -769,8 +698,6 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<List<StoreApp>> GetAppStoreAsync()
     {
-        if (_session.IsDemoMode) return DemoDataProvider.GetStoreApps();
-
         var list = new List<StoreApp>();
         try
         {
@@ -849,7 +776,6 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> SyncAppStoresAsync()
     {
-        if (_session.IsDemoMode) return (true, "App stores synced (Demo).");
         try
         {
             var resp = await SendAuthorizedAsync(HttpMethod.Post, "/v2/app_management/web/sync/appstore");
@@ -864,13 +790,6 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> InstallStoreAppAsync(StoreApp app)
     {
-        if (_session.IsDemoMode)
-        {
-            DemoDataProvider.InstallDemoStoreApp(app);
-            _session.AddNotification("App Installed", $"{app.Title} is now running (Demo).", "success");
-            return (true, $"{app.Title} installed.");
-        }
-
         try
         {
             var composeResp = await SendAuthorizedAsync(HttpMethod.Get, $"/v2/app_management/apps/{Uri.EscapeDataString(app.Id)}/compose");
@@ -897,8 +816,6 @@ public class CasaOsApiClient : ISystemBackend
     // Storage & Disks
     public async Task<List<DiskDrive>> GetDisksAsync()
     {
-        if (_session.IsDemoMode) return DemoDataProvider.GetDisks();
-
         var drives = new List<DiskDrive>();
         try
         {
@@ -961,8 +878,6 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<List<StorageVolume>> GetStorageVolumesAsync()
     {
-        if (_session.IsDemoMode) return DemoDataProvider.GetStorageVolumes();
-
         var vols = new List<StorageVolume>();
         try
         {
@@ -1040,8 +955,6 @@ public class CasaOsApiClient : ISystemBackend
     // Folders & Samba
     public async Task<List<FileSystemEntry>> GetFoldersAsync(string path)
     {
-        if (_session.IsDemoMode) return DemoDataProvider.GetFolders(path);
-
         var list = new List<FileSystemEntry>();
         try
         {
@@ -1081,13 +994,6 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> CreateFolderAsync(string path)
     {
-        if (_session.IsDemoMode)
-        {
-            DemoDataProvider.CreateDemoFolder(path);
-            _session.AddNotification("Folder Created", $"Created {path} (Demo)", "success");
-            return (true, "Folder created (Demo).");
-        }
-
         try
         {
             var payload = JsonSerializer.Serialize(new { path });
@@ -1105,12 +1011,6 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> CreateFileAsync(string path)
     {
-        if (_session.IsDemoMode)
-        {
-            DemoDataProvider.CreateDemoFile(path, "");
-            return (true, "File created (Demo).");
-        }
-
         try
         {
             var payload = JsonSerializer.Serialize(new { path });
@@ -1128,9 +1028,6 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Content, string? Error)> GetFileContentAsync(string path)
     {
-        if (_session.IsDemoMode)
-            return (true, DemoDataProvider.GetDemoFileContent(path), null);
-
         try
         {
             var resp = await SendAuthorizedAsync(HttpMethod.Get, $"/v1/file/content?path={Uri.EscapeDataString(path)}");
@@ -1151,12 +1048,6 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> SaveFileContentAsync(string path, string textContent)
     {
-        if (_session.IsDemoMode)
-        {
-            DemoDataProvider.SaveDemoFileContent(path, textContent);
-            return (true, "File saved (Demo).");
-        }
-
         try
         {
             var payload = JsonSerializer.Serialize(new { path, content = textContent });
@@ -1174,12 +1065,6 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> RenamePathAsync(string oldPath, string newPath)
     {
-        if (_session.IsDemoMode)
-        {
-            DemoDataProvider.RenameDemoPath(oldPath, newPath);
-            return (true, "Renamed successfully (Demo).");
-        }
-
         try
         {
             var payload = JsonSerializer.Serialize(new { old_path = oldPath, new_path = newPath });
@@ -1200,12 +1085,6 @@ public class CasaOsApiClient : ISystemBackend
         var list = paths.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct().ToList();
         if (list.Count == 0) return (false, "No items selected.");
 
-        if (_session.IsDemoMode)
-        {
-            DemoDataProvider.DeleteDemoPaths(list);
-            return (true, $"Deleted {list.Count} item(s) (Demo).");
-        }
-
         try
         {
             var payload = JsonSerializer.Serialize(list);
@@ -1225,12 +1104,6 @@ public class CasaOsApiClient : ISystemBackend
     {
         var sources = sourcePaths.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct().ToList();
         if (sources.Count == 0) return (false, "No items selected.");
-
-        if (_session.IsDemoMode)
-        {
-            DemoDataProvider.OperateDemoFiles(operation, sources, destinationDir);
-            return (true, $"{(operation == "move" ? "Moved" : "Copied")} {sources.Count} item(s) to {destinationDir} (Demo).");
-        }
 
         try
         {
@@ -1256,13 +1129,6 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> UploadFileAsync(string targetDir, string fileName, Stream fileStream, long size)
     {
-        if (_session.IsDemoMode)
-        {
-            var target = $"{targetDir.TrimEnd('/')}/{fileName}";
-            DemoDataProvider.CreateDemoFile(target, $"Uploaded file: {fileName} ({size} bytes)", (ulong)Math.Max(0, size));
-            return (true, $"Uploaded {fileName} (Demo).");
-        }
-
         try
         {
             var client = _httpClientFactory.CreateClient("CasaOsFiles");
@@ -1297,8 +1163,6 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<List<SambaShare>> GetSambaSharesAsync()
     {
-        if (_session.IsDemoMode) return DemoDataProvider.GetSambaShares();
-
         var shares = new List<SambaShare>();
         try
         {
@@ -1331,13 +1195,6 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> CreateSambaShareAsync(string path, bool anonymous)
     {
-        if (_session.IsDemoMode)
-        {
-            DemoDataProvider.AddDemoShare(path, anonymous);
-            _session.AddNotification("Share Created", $"Shared {path} via SMB (Demo).", "success");
-            return (true, "Share created.");
-        }
-
         try
         {
             var payload = JsonSerializer.Serialize(new[] { new { path, anonymous } });
@@ -1359,13 +1216,6 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> DeleteSambaShareAsync(string id)
     {
-        if (_session.IsDemoMode)
-        {
-            DemoDataProvider.DeleteDemoShare(id);
-            _session.AddNotification("Share Removed", "Removed SMB share (Demo).", "info");
-            return (true, "Share removed.");
-        }
-
         try
         {
             var resp = await SendAuthorizedAsync(HttpMethod.Delete, $"/v1/samba/shares/{Uri.EscapeDataString(id)}");
@@ -1381,9 +1231,6 @@ public class CasaOsApiClient : ISystemBackend
     // Store Compose Fetch + Custom Compose Install + App Stores
     public async Task<(bool Ok, string Yaml, string? Error)> GetStoreAppComposeAsync(string storeAppId)
     {
-        if (_session.IsDemoMode)
-            return (true, DemoDataProvider.GetDemoComposeYaml(storeAppId), null);
-
         try
         {
             var resp = await SendAuthorizedAsync(HttpMethod.Get, $"/v2/app_management/apps/{Uri.EscapeDataString(storeAppId)}/compose");
@@ -1400,16 +1247,6 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> InstallCustomComposeAsync(string appName, string yaml, bool dryRun = false)
     {
-        if (_session.IsDemoMode)
-        {
-            if (!dryRun)
-            {
-                DemoDataProvider.InstallDemoCustomApp(appName, yaml);
-                _session.AddNotification("App Installed", $"Installed {appName} (Demo).", "success");
-            }
-            return (true, dryRun ? "Compose YAML validated (Demo)." : $"Installed {appName} (Demo).");
-        }
-
         try
         {
             using var content = new StringContent(yaml, Encoding.UTF8, "application/yaml");
@@ -1432,8 +1269,6 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<List<AppStoreSource>> GetAppStoreSourcesAsync()
     {
-        if (_session.IsDemoMode) return DemoDataProvider.GetDemoAppStores();
-
         var list = new List<AppStoreSource>();
         try
         {
@@ -1464,13 +1299,6 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> AddAppStoreSourceAsync(string url)
     {
-        if (_session.IsDemoMode)
-        {
-            DemoDataProvider.AddDemoAppStore(url);
-            _session.AddNotification("App Store Added", $"Added {url} (Demo).", "success");
-            return (true, "App Store added (Demo).");
-        }
-
         try
         {
             var resp = await SendAuthorizedAsync(HttpMethod.Post, $"/v2/app_management/appstore?url={Uri.EscapeDataString(url)}");
@@ -1491,8 +1319,6 @@ public class CasaOsApiClient : ISystemBackend
     // Mounted Shares (/mnt/ & all mounts) + Enriched Storage Telemetry
     public async Task<List<MountEntry>> GetMountsWithStorageAsync()
     {
-        if (_session.IsDemoMode) return DemoDataProvider.GetDemoMounts();
-
         var mounts = new List<MountEntry>();
         try
         {
@@ -1586,7 +1412,6 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<ulong> GetFolderSizeAsync(string path)
     {
-        if (_session.IsDemoMode) return 128UL * 1024 * 1024 * 1024;
         try
         {
             var resp = await SendAuthorizedAsync(HttpMethod.Get, $"/v1/folder/size?path={Uri.EscapeDataString(path)}");
@@ -1605,8 +1430,6 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<List<SambaConnection>> GetSambaConnectionsAsync()
     {
-        if (_session.IsDemoMode) return new();
-
         var list = new List<SambaConnection>();
         try
         {
@@ -1643,13 +1466,6 @@ public class CasaOsApiClient : ISystemBackend
         var mountPoint = cleanName.StartsWith("mnt/", StringComparison.OrdinalIgnoreCase)
             ? "/" + cleanName
             : $"/mnt/{cleanName}";
-
-        if (_session.IsDemoMode)
-        {
-            DemoDataProvider.AddDemoMount(req);
-            _session.AddNotification("Share Mounted", $"Mounted {req.Source} at {mountPoint} (Demo).", "success");
-            return (true, $"Mounted at {mountPoint} (Demo).");
-        }
 
         try
         {
@@ -1711,13 +1527,6 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> UnmountShareAsync(string mountPoint)
     {
-        if (_session.IsDemoMode)
-        {
-            DemoDataProvider.RemoveDemoMount(mountPoint);
-            _session.AddNotification("Share Unmounted", $"Unmounted {mountPoint} (Demo).", "info");
-            return (true, $"Unmounted {mountPoint} (Demo).");
-        }
-
         try
         {
             var resp = await SendAuthorizedAsync(HttpMethod.Delete, $"/v2/local_storage/mount?mount_point={Uri.EscapeDataString(mountPoint)}");
@@ -1737,12 +1546,6 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> UnmountDiskAsync(string devicePath)
     {
-        if (_session.IsDemoMode)
-        {
-            _session.AddNotification("Disk Unmounted", $"Safely unmounted {devicePath} (Demo).", "info");
-            return (true, $"Safely unmounted {devicePath} (Demo).");
-        }
-
         try
         {
             var payload = JsonSerializer.Serialize(new { path = devicePath });
@@ -1764,7 +1567,6 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<bool> GetUsbAutoMountAsync()
     {
-        if (_session.IsDemoMode) return true;
         try
         {
             var resp = await SendAuthorizedAsync(HttpMethod.Get, "/v1/usb/usb-auto-mount");
@@ -1783,7 +1585,6 @@ public class CasaOsApiClient : ISystemBackend
 
     public async Task<(bool Ok, string Message)> SetUsbAutoMountAsync(bool enabled)
     {
-        if (_session.IsDemoMode) return (true, $"USB auto-mount {(enabled ? "enabled" : "disabled")} (Demo).");
         try
         {
             var payload = JsonSerializer.Serialize(new { state = enabled ? "on" : "off" });
@@ -1801,7 +1602,6 @@ public class CasaOsApiClient : ISystemBackend
     // CasaOS Gateway Port (GET/PUT /v1/gateway/port)
     public async Task<int> GetGatewayPortAsync()
     {
-        if (_session.IsDemoMode) return 90;
         try
         {
             var resp = await SendAuthorizedAsync(HttpMethod.Get, "/v1/gateway/port");
@@ -1823,12 +1623,6 @@ public class CasaOsApiClient : ISystemBackend
     {
         if (newPort < 1 || newPort > 65535)
             return (false, "Port must be between 1 and 65535.");
-
-        if (_session.IsDemoMode)
-        {
-            _session.AddNotification("CasaOS Port Updated", $"Changed CasaOS Gateway port to {newPort} (Demo).", "success");
-            return (true, $"CasaOS Gateway port updated to {newPort} (Demo).");
-        }
 
         try
         {
@@ -1857,8 +1651,6 @@ public class CasaOsApiClient : ISystemBackend
     // Per-App Real-Time Hardware Usage (GET /v1/container/usage)
     public async Task<List<AppResourceUsage>> GetContainerUsageAsync()
     {
-        if (_session.IsDemoMode) return DemoDataProvider.GetDemoContainerUsage();
-
         var list = new List<AppResourceUsage>();
         try
         {

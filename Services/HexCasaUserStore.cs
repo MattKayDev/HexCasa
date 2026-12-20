@@ -9,6 +9,7 @@ public class HexCasaUserStore
 {
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
     private readonly string _usersPath;
+    private readonly LocalSessionTokenStore _sessionTokens;
     private readonly object _lock = new();
     private List<HexCasaUser> _users;
 
@@ -22,8 +23,9 @@ public class HexCasaUserStore
 
     public event Action? OnChange;
 
-    public HexCasaUserStore(IWebHostEnvironment env)
+    public HexCasaUserStore(IWebHostEnvironment env, LocalSessionTokenStore sessionTokens)
     {
+        _sessionTokens = sessionTokens;
         var dataDir = Path.Combine(env.ContentRootPath, "data");
         Directory.CreateDirectory(dataDir);
         _usersPath = Path.Combine(dataDir, "hexcasa-users.json");
@@ -108,25 +110,34 @@ public class HexCasaUserStore
 
     public (bool Ok, string Message) UpdateUser(string id, string displayName, bool isEnabled, HexCasaPermissions permissions, string? newPassword = null)
     {
+        bool shouldRevokeSessions = false;
         lock (_lock)
         {
             var user = _users.FirstOrDefault(u => u.Id == id);
             if (user is null) return (false, "User not found.");
 
+            var passwordChanged = !string.IsNullOrWhiteSpace(newPassword);
+            if (passwordChanged && newPassword!.Length < 4)
+                return (false, "New password must be at least 4 characters.");
+
             user.DisplayName = string.IsNullOrWhiteSpace(displayName) ? user.Username : displayName.Trim();
             user.IsEnabled = isEnabled;
             user.Permissions = permissions;
 
-            if (!string.IsNullOrWhiteSpace(newPassword))
+            if (passwordChanged)
             {
-                if (newPassword.Length < 4) return (false, "New password must be at least 4 characters.");
-                var (hash, salt) = HashPassword(newPassword);
+                var (hash, salt) = HashPassword(newPassword!);
                 user.PasswordHash = hash;
                 user.PasswordSalt = salt;
             }
 
+            shouldRevokeSessions = !isEnabled || passwordChanged;
             SaveUnsafe();
         }
+
+        if (shouldRevokeSessions)
+            _sessionTokens.RevokeUser(id);
+
         OnChange?.Invoke();
         return (true, "User updated.");
     }
@@ -139,6 +150,7 @@ public class HexCasaUserStore
             if (removed == 0) return (false, "User not found.");
             SaveUnsafe();
         }
+        _sessionTokens.RevokeUser(id);
         OnChange?.Invoke();
         return (true, "User deleted.");
     }

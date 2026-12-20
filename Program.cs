@@ -19,6 +19,7 @@ builder.Services.AddHttpClient("CasaOsFiles", client =>
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddSingleton<AppVersionService>();
 builder.Services.AddSingleton<RemoteAccessService>();
+builder.Services.AddSingleton<LocalSessionTokenStore>();
 builder.Services.AddSingleton<HexCasaUserStore>();
 builder.Services.AddSingleton<WebBookmarkStore>();
 builder.Services.AddSingleton<AlertChannelStore>();
@@ -27,6 +28,8 @@ builder.Services.AddSingleton<HealthAlertEvaluator>();
 builder.Services.AddSingleton<DiagnosticLogService>();
 builder.Services.AddSingleton<ILoggerProvider, DiagnosticLoggerProvider>();
 builder.Services.AddSingleton<FileDownloadTokenStore>();
+builder.Services.AddSingleton<LogDownloadTokenStore>();
+builder.Services.AddSingleton<SshKnownHostsStore>();
 builder.Services.AddScoped<CasaOsSessionState>();
 builder.Services.AddScoped<CasaOsApiClient>();
 builder.Services.AddScoped<OctoHomeNativeBackend>();
@@ -64,8 +67,17 @@ app.UseAntiforgery();
 
 app.MapGet("/health", (AppVersionService ver) => Results.Ok(new { status = "ok", app = "HexCasa", version = ver.CurrentVersion }));
 
-app.MapGet("/api/logs/download", (DiagnosticLogService diag, AppVersionService ver) =>
+app.MapGet("/api/logs/download/{token}", (
+    string token,
+    LogDownloadTokenStore logTokens,
+    DiagnosticLogService diag,
+    AppVersionService ver,
+    HttpContext ctx) =>
 {
+    ctx.Response.Headers.CacheControl = "no-store";
+    if (!logTokens.TryConsume(token))
+        return Results.Unauthorized();
+
     var text = diag.ExportAllLogsText(ver.CurrentVersion);
     var fileName = $"hexcasa-logs-{DateTime.UtcNow:yyyyMMdd-HHmm}.log";
     return Results.File(System.Text.Encoding.UTF8.GetBytes(text), "text/plain; charset=utf-8", fileName);
@@ -83,15 +95,6 @@ app.MapGet("/api/files/download/{token}", async (
 
     var fileName = Path.GetFileName(grant.FilePath.TrimEnd('/'));
     if (string.IsNullOrWhiteSpace(fileName)) fileName = "download";
-
-    if (grant.IsDemoMode)
-    {
-        var demoBytes = DemoDataProvider.GetDemoFileBytes(grant.FilePath);
-        var contentType = GetMimeType(fileName);
-        if (inline == true)
-            return Results.Bytes(demoBytes, contentType);
-        return Results.File(demoBytes, contentType, fileName);
-    }
 
     var client = httpFactory.CreateClient("CasaOsFiles");
     using var req = new HttpRequestMessage(HttpMethod.Get,
