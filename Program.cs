@@ -28,6 +28,7 @@ builder.Services.AddSingleton<HealthAlertEvaluator>();
 builder.Services.AddSingleton<DiagnosticLogService>();
 builder.Services.AddSingleton<ILoggerProvider, DiagnosticLoggerProvider>();
 builder.Services.AddSingleton<FileDownloadTokenStore>();
+builder.Services.AddSingleton<SshKnownHostsStore>();
 builder.Services.AddScoped<CasaOsSessionState>();
 builder.Services.AddScoped<CasaOsApiClient>();
 builder.Services.AddScoped<OctoHomeNativeBackend>();

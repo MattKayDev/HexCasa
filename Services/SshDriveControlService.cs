@@ -57,6 +57,7 @@ public class SshDriveControlService : IDisposable
         "'" + value.Replace("'", "'\\''") + "'";
 
     private readonly CasaOsSessionState _session;
+    private readonly SshKnownHostsStore _knownHosts;
     private readonly ILogger<SshDriveControlService> _logger;
 
     // Kept strictly in memory for this Blazor circuit — never persisted to localStorage or disk.
@@ -75,9 +76,13 @@ public class SshDriveControlService : IDisposable
 
     public event Action? OnChange;
 
-    public SshDriveControlService(CasaOsSessionState session, ILogger<SshDriveControlService> logger)
+    public SshDriveControlService(
+        CasaOsSessionState session,
+        SshKnownHostsStore knownHosts,
+        ILogger<SshDriveControlService> logger)
     {
         _session = session;
+        _knownHosts = knownHosts;
         _logger = logger;
     }
 
@@ -86,15 +91,29 @@ public class SshDriveControlService : IDisposable
         if (string.IsNullOrWhiteSpace(host) || string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
             return (false, "Host, username, and password are required.");
 
+        string? hostKeyError = null;
         try
         {
             return await Task.Run(() =>
             {
-                using var client = new SshClient(host.Trim(), port, username.Trim(), password);
+                var trimmedHost = host.Trim();
+                using var client = new SshClient(trimmedHost, port, username.Trim(), password);
                 client.ConnectionInfo.Timeout = TimeSpan.FromSeconds(8);
+                client.HostKeyReceived += (_, e) =>
+                {
+                    var (trusted, firstUse, fp, errMsg) = _knownHosts.VerifyOrTrustOnFirstUse(trimmedHost, port, e);
+                    if (!trusted)
+                    {
+                        hostKeyError = errMsg;
+                    }
+                    else if (firstUse)
+                    {
+                        _session.AddNotification("SSH Host Key Pinned", $"Pinned {e.HostKeyName} key ({fp}) for {trimmedHost}:{port}.", "info");
+                    }
+                };
                 client.Connect();
                 if (!client.IsConnected)
-                    return (false, "SSH handshake failed.");
+                    return (false, hostKeyError ?? "SSH handshake failed.");
 
                 var hdCheck = client.RunCommand("which hdparm || command -v hdparm");
                 var smCheck = client.RunCommand("which smartctl || command -v smartctl");
@@ -119,6 +138,11 @@ public class SshDriveControlService : IDisposable
         }
         catch (Exception ex)
         {
+            if (!string.IsNullOrWhiteSpace(hostKeyError))
+            {
+                _logger.LogWarning("SSH host key verification failed: {Error}", hostKeyError);
+                return (false, hostKeyError);
+            }
             _logger.LogWarning(ex, "SSH connection failed");
             return (false, $"SSH connection failed: {ex.Message}");
         }
@@ -140,12 +164,18 @@ public class SshDriveControlService : IDisposable
         if (!IsConnected)
             return (false, string.Empty, "SSH Drive Bridge is not connected.");
 
+        string? hostKeyError = null;
         try
         {
             return await Task.Run(async () =>
             {
                 using var client = new SshClient(_host, _port, _username, _password);
                 client.ConnectionInfo.Timeout = TimeSpan.FromSeconds(10);
+                client.HostKeyReceived += (_, e) =>
+                {
+                    var (trusted, _, _, errMsg) = _knownHosts.VerifyOrTrustOnFirstUse(_host, _port, e);
+                    if (!trusted) hostKeyError = errMsg;
+                };
                 client.Connect();
 
                 // Pass sudo password strictly over stdin stream (never in command line / ps)
@@ -170,6 +200,8 @@ public class SshDriveControlService : IDisposable
         }
         catch (Exception ex)
         {
+            if (!string.IsNullOrWhiteSpace(hostKeyError))
+                return (false, string.Empty, hostKeyError);
             return (false, string.Empty, ex.Message);
         }
     }

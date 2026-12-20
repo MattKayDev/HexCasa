@@ -13,6 +13,7 @@ public class SshTerminalService : IDisposable
 
     private readonly SshDriveControlService _sshBridge;
     private readonly CasaOsSessionState _session;
+    private readonly SshKnownHostsStore _knownHosts;
 
     private SshClient? _client;
     private ShellStream? _shell;
@@ -28,10 +29,14 @@ public class SshTerminalService : IDisposable
 
     public event Action? OnOutputChanged;
 
-    public SshTerminalService(SshDriveControlService sshBridge, CasaOsSessionState session)
+    public SshTerminalService(
+        SshDriveControlService sshBridge,
+        CasaOsSessionState session,
+        SshKnownHostsStore knownHosts)
     {
         _sshBridge = sshBridge;
         _session = session;
+        _knownHosts = knownHosts;
     }
 
     public async Task<(bool Ok, string Message)> OpenShellAsync()
@@ -41,6 +46,7 @@ public class SshTerminalService : IDisposable
         if (!_sshBridge.IsConnected)
             return (false, "Connect the SSH Bridge first.");
 
+        string? hostKeyError = null;
         try
         {
             await Task.Run(() =>
@@ -51,6 +57,14 @@ public class SshTerminalService : IDisposable
                     _sshBridge.ConnectedUser,
                     _sshBridge.ConnectedPassword);
                 client.ConnectionInfo.Timeout = TimeSpan.FromSeconds(10);
+                client.HostKeyReceived += (_, e) =>
+                {
+                    var (trusted, _, _, errMsg) = _knownHosts.VerifyOrTrustOnFirstUse(
+                        _sshBridge.ConnectedHost,
+                        _sshBridge.ConnectedPort,
+                        e);
+                    if (!trusted) hostKeyError = errMsg;
+                };
                 client.Connect();
 
                 var shell = client.CreateShellStream("xterm", 120, 32, 800, 600, 4096);
@@ -65,6 +79,8 @@ public class SshTerminalService : IDisposable
         catch (Exception ex)
         {
             CloseShell();
+            if (!string.IsNullOrWhiteSpace(hostKeyError))
+                return (false, hostKeyError);
             return (false, $"Failed to open shell: {ex.Message}");
         }
     }
