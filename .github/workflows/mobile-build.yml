@@ -49,11 +49,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Select newest Xcode
+      - name: Select newest valid Xcode
         run: |
-          LATEST_XCODE=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
-          echo "Selecting $LATEST_XCODE"
-          sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
+          for x in $(ls -d /Applications/Xcode*.app | sort -Vr); do
+            if [ -d "$x/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk" ] && [ -d "$x/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk" ]; then
+              echo "Selecting valid Xcode: $x"
+              sudo xcode-select -s "$x/Contents/Developer"
+              break
+            fi
+          done
           xcodebuild -version
 
       - name: Setup .NET 10 (pin 10.0.401 for iOS 26.5 SDK)
