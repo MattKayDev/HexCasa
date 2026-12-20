@@ -1590,7 +1590,7 @@
     private async Task SwitchAccountAsync()
     {
         await Session.SignOutAsync();
-        Nav.NavigateTo("/login");
+        Nav.NavigateTo("/auth/logout", forceLoad: true);
     }
 
     private async Task ExecutePowerAsync()

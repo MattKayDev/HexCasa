@@ -10,6 +10,7 @@ public class HexCasaUserStore
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
     private readonly string _usersPath;
     private readonly LocalSessionTokenStore _sessionTokens;
+    private readonly ServerSessionStore _serverSessions;
     private readonly object _lock = new();
     private List<HexCasaUser> _users;
 
@@ -23,9 +24,13 @@ public class HexCasaUserStore
 
     public event Action? OnChange;
 
-    public HexCasaUserStore(IWebHostEnvironment env, LocalSessionTokenStore sessionTokens)
+    public HexCasaUserStore(
+        IWebHostEnvironment env,
+        LocalSessionTokenStore sessionTokens,
+        ServerSessionStore serverSessions)
     {
         _sessionTokens = sessionTokens;
+        _serverSessions = serverSessions;
         var dataDir = Path.Combine(env.ContentRootPath, "data");
         Directory.CreateDirectory(dataDir);
         _usersPath = Path.Combine(dataDir, "hexcasa-users.json");
@@ -139,7 +144,10 @@ public class HexCasaUserStore
         }
 
         if (shouldRevokeSessions)
+        {
             _sessionTokens.RevokeUser(id);
+            _serverSessions.RevokeLocalUser(id);
+        }
 
         OnChange?.Invoke();
         return (true, "User updated.");
@@ -155,6 +163,7 @@ public class HexCasaUserStore
             SaveUnsafe();
         }
         _sessionTokens.RevokeUser(id);
+        _serverSessions.RevokeLocalUser(id);
         OnChange?.Invoke();
         return (true, "User deleted.");
     }

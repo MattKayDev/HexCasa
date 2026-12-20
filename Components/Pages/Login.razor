@@ -136,7 +136,7 @@
         {
             await Session.SetHexCasaUserAuthenticatedAsync(targetUrl, localUser);
             _submitting = false;
-            Nav.NavigateTo("/");
+            CompleteSignInNavigation();
             return;
         }
         if (!string.IsNullOrWhiteSpace(localErr))
@@ -152,11 +152,19 @@
 
         if (ok)
         {
-            Nav.NavigateTo("/");
+            CompleteSignInNavigation();
         }
         else
         {
             _error = err ?? "Sign in failed.";
         }
+    }
+
+    private void CompleteSignInNavigation()
+    {
+        if (!string.IsNullOrWhiteSpace(Session.PendingCookieTicket))
+            Nav.NavigateTo($"/auth/complete/{Session.PendingCookieTicket}", forceLoad: true);
+        else
+            Nav.NavigateTo("/");
     }
 }

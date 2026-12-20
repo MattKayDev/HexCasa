@@ -1,5 +1,8 @@
+using System.Security.Claims;
 using HexCasa.Components;
 using HexCasa.Services;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.HttpOverrides;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -24,9 +27,23 @@ builder.Services.AddHttpClient("OutboundSafe", client =>
 });
 
 builder.Services.AddHttpContextAccessor();
+builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+    .AddCookie(options =>
+    {
+        options.Cookie.Name = "hexcasa.session";
+        options.Cookie.HttpOnly = true;
+        options.Cookie.SameSite = SameSiteMode.Lax;
+        options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+        options.Cookie.IsEssential = true;
+        options.ExpireTimeSpan = TimeSpan.FromDays(7);
+        options.SlidingExpiration = true;
+        options.LoginPath = "/login";
+    });
+builder.Services.AddAuthorization();
 builder.Services.AddSingleton<AppVersionService>();
 builder.Services.AddSingleton<RemoteAccessService>();
 builder.Services.AddSingleton<LocalSessionTokenStore>();
+builder.Services.AddSingleton<ServerSessionStore>();
 builder.Services.AddSingleton<HexCasaUserStore>();
 builder.Services.AddSingleton<WebBookmarkStore>();
 builder.Services.AddSingleton<AlertChannelStore>();
@@ -79,6 +96,8 @@ if (!string.IsNullOrWhiteSpace(trustedProxiesRaw))
     }
 }
 app.UseForwardedHeaders(forwardedHeaders);
+app.UseAuthentication();
+app.UseAuthorization();
 
 if (!app.Environment.IsDevelopment())
 {
@@ -89,6 +108,52 @@ app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages:
 app.UseAntiforgery();
 
 app.MapGet("/health", (AppVersionService ver) => Results.Ok(new { status = "ok", app = "HexCasa", version = ver.CurrentVersion }));
+
+app.MapGet("/auth/complete/{ticket}", async (
+    string ticket,
+    ServerSessionStore serverSessions,
+    HttpContext ctx) =>
+{
+    ctx.Response.Headers.CacheControl = "no-store";
+    if (!serverSessions.TryConsumeExchangeTicket(ticket, out var sessionId) ||
+        !serverSessions.TryGet(sessionId, out var record) ||
+        record is null)
+    {
+        return Results.Redirect("/login");
+    }
+
+    var claims = new List<Claim>
+    {
+        new("hexcasa_sid", sessionId),
+        new(ClaimTypes.Name, record.Username)
+    };
+    var identity = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
+    var principal = new ClaimsPrincipal(identity);
+
+    await ctx.SignInAsync(
+        CookieAuthenticationDefaults.AuthenticationScheme,
+        principal,
+        new AuthenticationProperties
+        {
+            IsPersistent = true,
+            ExpiresUtc = record.ExpiresAtUtc
+        });
+
+    return Results.Redirect("/");
+});
+
+app.MapGet("/auth/logout", async (
+    ServerSessionStore serverSessions,
+    HttpContext ctx) =>
+{
+    ctx.Response.Headers.CacheControl = "no-store";
+    var sid = ctx.User?.FindFirst("hexcasa_sid")?.Value;
+    if (!string.IsNullOrWhiteSpace(sid))
+        serverSessions.RevokeSession(sid);
+
+    await ctx.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+    return Results.Redirect("/login");
+});
 
 app.MapGet("/api/logs/download/{token}", (
     string token,
