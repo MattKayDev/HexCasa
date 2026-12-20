@@ -144,12 +144,16 @@ app.MapGet("/auth/complete/{ticket}", async (
 
 app.MapGet("/auth/logout", async (
     ServerSessionStore serverSessions,
+    FileDownloadTokenStore fileTokens,
     HttpContext ctx) =>
 {
     ctx.Response.Headers.CacheControl = "no-store";
     var sid = ctx.User?.FindFirst("hexcasa_sid")?.Value;
     if (!string.IsNullOrWhiteSpace(sid))
+    {
+        fileTokens.RevokeSession(sid);
         serverSessions.RevokeSession(sid);
+    }
 
     await ctx.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
     return Results.Redirect("/login");
@@ -175,6 +179,7 @@ app.MapGet("/api/files/download/{token}", async (
     string token,
     bool? inline,
     FileDownloadTokenStore store,
+    ServerSessionStore serverSessions,
     IHttpClientFactory httpFactory,
     HttpContext ctx) =>
 {
@@ -182,7 +187,11 @@ app.MapGet("/api/files/download/{token}", async (
     ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
     ctx.Response.Headers.CacheControl = "no-store";
 
-    if (!store.TryGet(token, out var grant) || grant is null)
+    var activeSessionId = ctx.User?.FindFirst("hexcasa_sid")?.Value;
+    if (string.IsNullOrWhiteSpace(activeSessionId) || !serverSessions.TryGet(activeSessionId, out _))
+        return Results.Unauthorized();
+
+    if (!store.TryGetForSession(token, activeSessionId, out var grant) || grant is null)
         return Results.NotFound("Download link expired or invalid.");
 
     var fileName = Path.GetFileName(grant.FilePath.TrimEnd('/'));

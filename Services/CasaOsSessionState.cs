@@ -12,6 +12,7 @@ public class CasaOsSessionState
     private readonly HexCasaUserStore _userStore;
     private readonly LocalSessionTokenStore _localSessions;
     private readonly ServerSessionStore _serverSessions;
+    private readonly FileDownloadTokenStore _fileDownloadTokens;
     private readonly IHttpContextAccessor _httpAccessor;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly string? _cookieSessionId;
@@ -60,6 +61,7 @@ public class CasaOsSessionState
         HexCasaUserStore userStore,
         LocalSessionTokenStore localSessions,
         ServerSessionStore serverSessions,
+        FileDownloadTokenStore fileDownloadTokens,
         IHttpContextAccessor httpAccessor,
         IHttpClientFactory httpClientFactory)
     {
@@ -67,6 +69,7 @@ public class CasaOsSessionState
         _userStore = userStore;
         _localSessions = localSessions;
         _serverSessions = serverSessions;
+        _fileDownloadTokens = fileDownloadTokens;
         _httpAccessor = httpAccessor;
         _httpClientFactory = httpClientFactory;
         _cookieSessionId = httpAccessor.HttpContext?.User?.FindFirst("hexcasa_sid")?.Value;
@@ -322,6 +325,7 @@ public class CasaOsSessionState
     {
         if (!string.IsNullOrWhiteSpace(SessionId))
         {
+            _fileDownloadTokens.RevokeSession(SessionId);
             _serverSessions.RevokeSession(SessionId);
             SessionId = null;
         }
