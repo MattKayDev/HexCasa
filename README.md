@@ -38,7 +38,7 @@ A **HexOS-inspired Command Deck Web UI** built in **Blazor (.NET 10)** that runs
 
 ## Features
 
-- **HexOS Command Deck:** Obsidian & purple dark theme (with Light Mode toggle), custom HexCasa logo, live CPU / Memory / Storage / Network circular gauges (clickable into Usage), customizable widget visibility & ordering, Hide TBD Features toggle, and mobile-first iPhone Safari UX (no auto-zoom).
+- **HexOS Command Deck & Installable PWA:** Obsidian & purple dark theme (with Light Mode toggle), custom HexCasa logo, live CPU / Memory / Storage / Network circular gauges (clickable into Usage), customizable widget visibility & ordering, Hide TBD Features toggle, mobile-first iPhone Safari UX (no auto-zoom), and **full PWA ("Add to Home Screen")** support for a standalone full-screen app on iOS, Android, and desktop.
 - **Real-Time Per-App Usage:** Live per-container **CPU %**, **RAM (MB/GB & % of host)**, and **Storage / AppData** breakdown via CasaOS's native container usage API with configurable refresh rates (`2s`–`30s` or paused).
 - **Full File Manager & SMB Shares:** Browse `/DATA`, `/mnt`, and host directories with clickable breadcrumbs, search, sort, and List/Grid views; **drag-and-drop** multi-file uploads, **stream downloads, photo & video/audio playback**, **edit text/YAML/config files inline**, **zip & extract** archives, create files/folders, rename, copy/cut/paste across folders, bulk delete, and manage **CasaOS Samba (SMB) shares** in one place.
 - **Apps & App Center:** Start, stop, restart, remove, and inspect live container logs; edit any app with **Visual Settings** (including **App Icon URL** with live preview, **Export Compose YAML**, and **Check port conflicts** toggle) or raw **Docker Compose YAML**; pin **Custom Web Links**; open a 1-click **Container Shell (`docker exec`)**; install 1-click or customized apps from CasaOS App Stores; track live **App Deployment Progress**; and run **running-only update checks** with 1-click **Update / Update All**.
@@ -103,9 +103,10 @@ Your CasaOS installation, Docker containers, and `/DATA` files remain untouched.
 
 ---
 
-## HexCasa Mobile App (iOS & Android Prototype)
+## HexCasa Mobile (PWA & Native App Prototype)
 
-An experimental native companion app lives under [`mobile/HexCasa.Mobile/`](mobile/HexCasa.Mobile/README.md) with multi-server profiles and automatic **Local LAN → Remote** fallback.
+- **Instant Mobile App (PWA):** Open HexCasa in iPhone Safari (**Share → Add to Home Screen**) or Android Chrome (**Install App**) for a full-screen standalone Home Screen app with safe-area notch support — zero cables or app store required.
+- **Native Companion App (Prototype):** An experimental `.NET 10 MAUI` app also lives under [`mobile/HexCasa.Mobile/`](mobile/HexCasa.Mobile/README.md) with multi-server profiles and automatic **Local LAN → Remote** fallback.
 
 > [!NOTE]
 > The mobile app is currently kept inside this repository for convenience while in early prototype development, and **will eventually move into its own dedicated repository** (`hexcasa-mobile`).
