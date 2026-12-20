@@ -30,7 +30,7 @@ public class HealthAlertEvaluator
         bool manualRun = false)
     {
         var triggered = new List<string>();
-        var snap = _store.GetSnapshot();
+        var snap = _store.GetSnapshotInternal();
         var rules = snap.Rules;
 
         if (!rules.Enabled && !manualRun) return triggered;

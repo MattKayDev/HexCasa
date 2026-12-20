@@ -1189,7 +1189,12 @@
 
     private void SaveBookmark()
     {
-        var (ok, msg) = Bookmarks.Add(_bmTitle, _bmUrl, _bmIcon, _bmCategory);
+        if (!Session.IsAdmin && !Session.Permissions.CanManageApps)
+        {
+            _bannerMessage = "Insufficient permissions to add web bookmarks.";
+            return;
+        }
+        var (ok, msg) = Bookmarks.Add(Session, _bmTitle, _bmUrl, _bmIcon, _bmCategory);
         _bannerMessage = msg;
         if (ok)
         {
@@ -1200,7 +1205,8 @@
 
     private void DeleteBookmark(string id)
     {
-        Bookmarks.Remove(id);
+        if (!Session.IsAdmin && !Session.Permissions.CanManageApps) return;
+        Bookmarks.Remove(Session, id);
         _bookmarks = Bookmarks.GetAll();
     }
 

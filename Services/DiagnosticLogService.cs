@@ -85,8 +85,9 @@ public class DiagnosticLogService
         }
     }
 
-    public void SaveConfig(DiagnosticLogConfig cfg)
+    public void SaveConfig(CasaOsSessionState session, DiagnosticLogConfig cfg)
     {
+        SessionGuard.RequireAdmin(session, "update diagnostic log settings");
         lock (_lock)
         {
             _config.Enabled = cfg.Enabled;
@@ -217,8 +218,9 @@ public class DiagnosticLogService
         }
     }
 
-    public void ClearAllLogs()
+    public void ClearAllLogs(CasaOsSessionState session)
     {
+        SessionGuard.RequireAdmin(session, "clear diagnostic logs");
         lock (_lock)
         {
             _recent.Clear();

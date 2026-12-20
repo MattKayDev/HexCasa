@@ -30,13 +30,18 @@ public class AlertDispatcherService
     {
         try
         {
-            var client = _httpFactory.CreateClient("CasaOs");
+            var client = _httpFactory.CreateClient("OutboundSafe");
+            var allowPrivate = SsrfGuard.AllowPrivateWebhooks;
             HttpResponseMessage resp;
 
             switch (ch.Provider.ToLowerInvariant())
             {
                 case "discord":
                 {
+                    var (okUrl, validUri, errUrl) = await SsrfGuard.ValidateOutboundUrlAsync(ch.EndpointUrl, allowPrivate);
+                    if (!okUrl || validUri is null)
+                        return (false, $"{ch.Name} blocked: {errUrl}");
+
                     var color = severity switch
                     {
                         "critical" => 0xEF4444,
@@ -59,7 +64,7 @@ public class AlertDispatcherService
                         }
                     });
                     using var content = new StringContent(payload, Encoding.UTF8, "application/json");
-                    resp = await client.PostAsync(ch.EndpointUrl, content);
+                    resp = await client.PostAsync(validUri, content);
                     break;
                 }
                 case "pushover":
@@ -80,7 +85,11 @@ public class AlertDispatcherService
                 {
                     var baseUrl = string.IsNullOrWhiteSpace(ch.EndpointUrl) ? "https://ntfy.sh" : ch.EndpointUrl.TrimEnd('/');
                     var url = $"{baseUrl}/{Uri.EscapeDataString(ch.TokenOrTopic)}";
-                    using var req = new HttpRequestMessage(HttpMethod.Post, url)
+                    var (okUrl, validUri, errUrl) = await SsrfGuard.ValidateOutboundUrlAsync(url, allowPrivate);
+                    if (!okUrl || validUri is null)
+                        return (false, $"{ch.Name} blocked: {errUrl}");
+
+                    using var req = new HttpRequestMessage(HttpMethod.Post, validUri)
                     {
                         Content = new StringContent(message, Encoding.UTF8, "text/plain")
                     };
@@ -94,6 +103,10 @@ public class AlertDispatcherService
                 }
                 default:
                 {
+                    var (okUrl, validUri, errUrl) = await SsrfGuard.ValidateOutboundUrlAsync(ch.EndpointUrl, allowPrivate);
+                    if (!okUrl || validUri is null)
+                        return (false, $"{ch.Name} blocked: {errUrl}");
+
                     var payload = JsonSerializer.Serialize(new
                     {
                         app = "HexCasa",
@@ -102,7 +115,7 @@ public class AlertDispatcherService
                         message,
                         timestampUtc = DateTime.UtcNow.ToString("O")
                     });
-                    using var req = new HttpRequestMessage(HttpMethod.Post, ch.EndpointUrl)
+                    using var req = new HttpRequestMessage(HttpMethod.Post, validUri)
                     {
                         Content = new StringContent(payload, Encoding.UTF8, "application/json")
                     };
@@ -118,9 +131,8 @@ public class AlertDispatcherService
                 if (resp.IsSuccessStatusCode)
                     return (true, $"Delivered to {ch.Name} ({ch.ProviderDisplayName}).");
 
-                var body = await resp.Content.ReadAsStringAsync();
-                var shortBody = body.Length > 160 ? body[..160] + "..." : body;
-                return (false, $"{ch.Name} failed (HTTP {(int)resp.StatusCode}): {shortBody}");
+                _logger.LogWarning("Alert channel {Channel} returned HTTP {StatusCode}", ch.Name, (int)resp.StatusCode);
+                return (false, $"{ch.Name} failed (HTTP {(int)resp.StatusCode}).");
             }
         }
         catch (Exception ex)
@@ -136,12 +148,12 @@ public class AlertDispatcherService
         string severity = "warning",
         bool respectQuietHours = true)
     {
-        var snap = _store.GetSnapshot();
+        var snap = _store.GetSnapshotInternal();
         var rules = snap.Rules;
 
         if (respectQuietHours && rules.QuietHoursEnabled && IsInQuietHours(rules.QuietStartHour, rules.QuietEndHour) && severity != "critical")
         {
-            _store.AddHistory(new AlertHistoryEntry
+            _store.AddHistoryInternal(new AlertHistoryEntry
             {
                 Severity = severity,
                 Title = title,
@@ -154,7 +166,7 @@ public class AlertDispatcherService
         var enabledChannels = snap.Channels.Where(c => c.Enabled).ToList();
         if (enabledChannels.Count == 0)
         {
-            _store.AddHistory(new AlertHistoryEntry
+            _store.AddHistoryInternal(new AlertHistoryEntry
             {
                 Severity = severity,
                 Title = title,
@@ -175,7 +187,7 @@ public class AlertDispatcherService
         }
 
         var summary = string.Join(", ", results);
-        _store.AddHistory(new AlertHistoryEntry
+        _store.AddHistoryInternal(new AlertHistoryEntry
         {
             Severity = severity,
             Title = title,

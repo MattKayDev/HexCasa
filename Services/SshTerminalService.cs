@@ -43,6 +43,9 @@ public class SshTerminalService : IDisposable
     {
         CloseShell();
 
+        if (!_session.IsAuthenticated || (!_session.IsAdmin && !_session.Permissions.CanAccessTerminal))
+            return (false, "Insufficient permissions to open the host terminal.");
+
         if (!_sshBridge.IsConnected)
             return (false, "Connect the SSH Bridge first.");
 
@@ -118,6 +121,7 @@ public class SshTerminalService : IDisposable
     public async Task SendLineAsync(string command)
     {
         if (!IsOpen) return;
+        SessionGuard.RequirePermission(_session, p => p.CanAccessTerminal, "send commands to the host terminal");
 
         try
         {
@@ -137,6 +141,7 @@ public class SshTerminalService : IDisposable
     public void SendCtrlC()
     {
         if (!IsOpen) return;
+        SessionGuard.RequirePermission(_session, p => p.CanAccessTerminal, "send signals to the host terminal");
         try
         {
             _shell?.Write("\x03");

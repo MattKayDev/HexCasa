@@ -88,6 +88,9 @@ public class SshDriveControlService : IDisposable
 
     public async Task<(bool Ok, string Message)> ConnectAsync(string host, int port, string username, string password)
     {
+        if (!_session.IsAuthenticated || (!_session.IsAdmin && !_session.Permissions.CanAccessStorage && !_session.Permissions.CanAccessTerminal))
+            return (false, "Insufficient permissions to connect the SSH Bridge.");
+
         if (string.IsNullOrWhiteSpace(host) || string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
             return (false, "Host, username, and password are required.");
 
@@ -161,6 +164,9 @@ public class SshDriveControlService : IDisposable
 
     internal async Task<(bool Ok, string Output, string Error)> RunSudoCommandAsync(string command)
     {
+        if (!_session.IsAuthenticated || (!_session.IsAdmin && !_session.Permissions.CanAccessStorage && !_session.Permissions.CanAccessTerminal))
+            return (false, string.Empty, "Insufficient permissions to run host SSH commands.");
+
         if (!IsConnected)
             return (false, string.Empty, "SSH Drive Bridge is not connected.");
 
@@ -650,6 +656,9 @@ public class SshDriveControlService : IDisposable
 
     public async Task<(bool Ok, string Message)> InstallTailscaleAsync()
     {
+        if (!_session.IsAdmin)
+            return (false, "Administrator privileges are required to install Tailscale.");
+
         var (ok, _, err) = await RunSudoCommandAsync("curl -fsSL https://tailscale.com/install.sh | sh");
         return ok
             ? (true, "Tailscale installed! Open the Terminal tab and run 'sudo tailscale up' to authenticate.")

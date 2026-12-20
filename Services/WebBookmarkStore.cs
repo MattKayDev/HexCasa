@@ -48,8 +48,9 @@ public class WebBookmarkStore
         }
     }
 
-    public (bool Ok, string Message) Add(string title, string url, string? iconUrl = null, string? category = null)
+    public (bool Ok, string Message) Add(CasaOsSessionState session, string title, string url, string? iconUrl = null, string? category = null)
     {
+        SessionGuard.RequirePermission(session, p => p.CanManageApps, "add web bookmarks");
         title = title.Trim();
         url = url.Trim();
         if (string.IsNullOrWhiteSpace(title)) return (false, "Title is required.");
@@ -71,8 +72,9 @@ public class WebBookmarkStore
         return (true, $"Pinned web link '{title}'.");
     }
 
-    public void Remove(string id)
+    public void Remove(CasaOsSessionState session, string id)
     {
+        SessionGuard.RequirePermission(session, p => p.CanManageApps, "remove web bookmarks");
         lock (_lock)
         {
             if (_items.RemoveAll(b => b.Id == id) > 0)
