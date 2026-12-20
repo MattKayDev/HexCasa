@@ -532,6 +532,17 @@ button {
     }
 }
 
+/* iOS / Android Standalone PWA safe-area inset for notch & Dynamic Island */
+@media (display-mode: standalone) {
+    .hex-topbar {
+        padding-top: env(safe-area-inset-top);
+        height: calc(60px + env(safe-area-inset-top));
+    }
+    .hex-sidebar {
+        padding-top: env(safe-area-inset-top);
+    }
+}
+
 /* Buttons */
 .btn {
     display: inline-flex;
