@@ -15,6 +15,13 @@ builder.Services.AddHttpClient("CasaOsFiles", client =>
 {
     client.Timeout = TimeSpan.FromMinutes(15);
 });
+builder.Services.AddHttpClient("OutboundSafe", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(10);
+}).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+{
+    AllowAutoRedirect = false
+});
 
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddSingleton<AppVersionService>();

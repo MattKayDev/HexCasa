@@ -68,12 +68,21 @@ public class RemoteAccessService
             clean = "https://" + clean;
         }
 
+        var targetUrl = $"{clean}/health";
+        var (urlOk, validUri, urlErr) = await SsrfGuard.ValidateOutboundUrlAsync(targetUrl, allowPrivate: false);
+        if (!urlOk || validUri is null)
+        {
+            result.Reachable = false;
+            result.Message = urlErr ?? "URL is blocked by SSRF policy.";
+            return result;
+        }
+
         try
         {
-            using var client = _httpClientFactory.CreateClient("CasaOs");
+            using var client = _httpClientFactory.CreateClient("OutboundSafe");
             client.Timeout = TimeSpan.FromSeconds(8);
             var sw = Stopwatch.StartNew();
-            var resp = await client.GetAsync($"{clean}/health");
+            using var resp = await client.GetAsync(validUri);
             sw.Stop();
             result.LatencyMs = sw.ElapsedMilliseconds;
             result.StatusCode = (int)resp.StatusCode;

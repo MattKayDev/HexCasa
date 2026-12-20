@@ -131,18 +131,24 @@ public class AlertChannelStore
         {
             case "discord":
             case "webhook":
-                if (!Uri.TryCreate(ch.EndpointUrl, UriKind.Absolute, out var u) || (u.Scheme != "http" && u.Scheme != "https"))
-                    return (false, "Webhook URL must start with http:// or https://");
+            {
+                var (okUrl, errUrl) = SsrfGuard.ValidateUrlSyntax(ch.EndpointUrl, SsrfGuard.AllowPrivateWebhooks);
+                if (!okUrl) return (false, errUrl ?? "Invalid webhook URL.");
                 break;
+            }
             case "pushover":
                 if (string.IsNullOrWhiteSpace(ch.TokenOrTopic) || string.IsNullOrWhiteSpace(ch.UserKeyOrSecret))
                     return (false, "Pushover requires both an App API Token and a User Key.");
                 break;
             case "ntfy":
+            {
                 if (string.IsNullOrWhiteSpace(ch.EndpointUrl)) ch.EndpointUrl = "https://ntfy.sh";
+                var (okUrl, errUrl) = SsrfGuard.ValidateUrlSyntax(ch.EndpointUrl, SsrfGuard.AllowPrivateWebhooks);
+                if (!okUrl) return (false, errUrl ?? "Invalid ntfy server URL.");
                 if (string.IsNullOrWhiteSpace(ch.TokenOrTopic))
                     return (false, "ntfy requires a Topic name.");
                 break;
+            }
         }
 
         lock (_lock)
