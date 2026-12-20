@@ -67,6 +67,10 @@ public class HexCasaUserStore
     private void SaveUnsafe()
     {
         File.WriteAllText(_usersPath, JsonSerializer.Serialize(_users, JsonOpts));
+        if (!OperatingSystem.IsWindows())
+        {
+            try { File.SetUnixFileMode(_usersPath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
+        }
     }
 
     public List<HexCasaUser> GetAllUsers(CasaOsSessionState session)
@@ -91,8 +95,8 @@ public class HexCasaUserStore
         var cleanUser = (username ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(cleanUser) || cleanUser.Length < 2)
             return (false, "Username must be at least 2 characters.");
-        if (string.IsNullOrWhiteSpace(password) || password.Length < 4)
-            return (false, "Password must be at least 4 characters.");
+        if (string.IsNullOrWhiteSpace(password) || password.Length < 8)
+            return (false, "Password must be at least 8 characters.");
 
         lock (_lock)
         {
@@ -125,8 +129,8 @@ public class HexCasaUserStore
             if (user is null) return (false, "User not found.");
 
             var passwordChanged = !string.IsNullOrWhiteSpace(newPassword);
-            if (passwordChanged && newPassword!.Length < 4)
-                return (false, "New password must be at least 4 characters.");
+            if (passwordChanged && newPassword!.Length < 8)
+                return (false, "New password must be at least 8 characters.");
 
             user.DisplayName = string.IsNullOrWhiteSpace(displayName) ? user.Username : displayName.Trim();
             user.IsEnabled = isEnabled;

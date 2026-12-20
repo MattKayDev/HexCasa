@@ -2,6 +2,8 @@
 @inject CasaOsSessionState Session
 @inject ISystemBackend Api
 @inject HexCasaUserStore UserStore
+@inject LoginRateLimiter RateLimiter
+@inject IHttpContextAccessor HttpAccessor
 @inject NavigationManager Nav
 
 <div class="login-backdrop">
@@ -127,6 +129,15 @@
 
         _submitting = true;
         var uname = _form.Username.Trim();
+        var clientIp = HttpAccessor.HttpContext?.Connection.RemoteIpAddress?.ToString();
+        var (allowed, retryAfter) = RateLimiter.CheckAllowed(clientIp, uname);
+        if (!allowed)
+        {
+            _error = $"Too many failed sign-in attempts. Try again in {Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds))} seconds.";
+            _submitting = false;
+            return;
+        }
+
         var targetUrl = Session.ResolveTargetServerUrl(_serverUrl);
         _serverUrl = targetUrl;
 
@@ -134,6 +145,7 @@
         var (localOk, localUser, localErr) = UserStore.Authenticate(uname, _form.Password, Session.IsRemoteConnection);
         if (localOk && localUser is not null)
         {
+            RateLimiter.RecordSuccess(clientIp, uname);
             await Session.SetHexCasaUserAuthenticatedAsync(targetUrl, localUser);
             _submitting = false;
             CompleteSignInNavigation();
@@ -141,6 +153,7 @@
         }
         if (!string.IsNullOrWhiteSpace(localErr))
         {
+            RateLimiter.RecordFailure(clientIp, uname);
             _error = localErr;
             _submitting = false;
             return;
@@ -152,10 +165,12 @@
 
         if (ok)
         {
+            RateLimiter.RecordSuccess(clientIp, uname);
             CompleteSignInNavigation();
         }
         else
         {
+            RateLimiter.RecordFailure(clientIp, uname);
             _error = err ?? "Sign in failed.";
         }
     }

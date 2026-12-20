@@ -48,6 +48,10 @@ public class RemoteAccessService
         {
             Current = config;
             File.WriteAllText(_configPath, JsonSerializer.Serialize(config, JsonOpts));
+            if (!OperatingSystem.IsWindows())
+            {
+                try { File.SetUnixFileMode(_configPath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
+            }
         }
         OnChange?.Invoke();
     }

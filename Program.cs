@@ -3,6 +3,7 @@ using HexCasa.Components;
 using HexCasa.Services;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -27,6 +28,19 @@ builder.Services.AddHttpClient("OutboundSafe", client =>
 });
 
 builder.Services.AddHttpContextAccessor();
+
+var dpKeysDir = Directory.Exists("/app/data")
+    ? "/app/data/dp-keys"
+    : Path.Combine(builder.Environment.ContentRootPath, "data", "dp-keys");
+Directory.CreateDirectory(dpKeysDir);
+if (!OperatingSystem.IsWindows())
+{
+    try { File.SetUnixFileMode(dpKeysDir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); } catch { }
+}
+builder.Services.AddDataProtection()
+    .PersistKeysToFileSystem(new DirectoryInfo(dpKeysDir))
+    .SetApplicationName("HexCasa");
+
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>
     {
@@ -44,6 +58,7 @@ builder.Services.AddSingleton<AppVersionService>();
 builder.Services.AddSingleton<RemoteAccessService>();
 builder.Services.AddSingleton<LocalSessionTokenStore>();
 builder.Services.AddSingleton<ServerSessionStore>();
+builder.Services.AddSingleton<LoginRateLimiter>();
 builder.Services.AddSingleton<HexCasaUserStore>();
 builder.Services.AddSingleton<WebBookmarkStore>();
 builder.Services.AddSingleton<AlertChannelStore>();
