@@ -98,6 +98,17 @@ Your CasaOS installation, Docker containers, and `/DATA` files remain untouched.
 
 ---
 
+## HexCasa Mobile App (iOS & Android Prototype)
+
+An experimental native companion app lives under [`mobile/HexCasa.Mobile/`](mobile/HexCasa.Mobile/README.md) with multi-server profiles and automatic **Local LAN → Remote** fallback.
+
+> [!NOTE]
+> The mobile app is currently kept inside this repository for convenience while in early prototype development, and **will eventually move into its own dedicated repository** (`hexcasa-mobile`).
+>
+> GitHub Actions builds an Android `.apk` and an **unsigned iOS `.ipa`** (`HexCasa-Mobile-unsigned.ipa`). Installing the unsigned iOS `.ipa` on an iPhone requires **SideStore** or **AltStore** (or signing locally with Xcode).
+
+---
+
 ## Local Development
 
 Requires the **.NET 10 SDK**:
