@@ -11,6 +11,17 @@ public class HexCasaPermissions
     public bool CanAccessRemote { get; set; } = true;
     public List<string> AllowedSharePaths { get; set; } = new();
 
+    public static HexCasaPermissions None() => new()
+    {
+        IsAdmin = false,
+        CanAccessApps = false,
+        CanManageApps = false,
+        CanAccessStorage = false,
+        CanAccessShares = false,
+        CanAccessTerminal = false,
+        CanAccessRemote = false
+    };
+
     public static HexCasaPermissions FullAdmin() => new()
     {
         IsAdmin = true,

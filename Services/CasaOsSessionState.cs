@@ -18,7 +18,7 @@ public class CasaOsSessionState
     public string DisplayName { get; private set; } = string.Empty;
     public bool IsHexCasaLocalUser { get; private set; }
     public string? HexCasaUserId { get; private set; }
-    public HexCasaPermissions Permissions { get; private set; } = HexCasaPermissions.FullAdmin();
+    public HexCasaPermissions Permissions { get; private set; } = HexCasaPermissions.None();
     public bool IsRemoteConnection { get; private set; }
     public string CasaOsVersion { get; set; } = "0.4.15";
     public bool IsDemoMode { get; private set; }
@@ -30,7 +30,8 @@ public class CasaOsSessionState
     public bool HideTbdFeatures { get; private set; }
     public DashboardLayoutPrefs DashboardPrefs { get; private set; } = DashboardLayoutPrefs.Default();
 
-    public bool IsAuthenticated => IsDemoMode || !string.IsNullOrWhiteSpace(AccessToken) || IsHexCasaLocalUser;
+    public bool IsAuthenticated => !string.IsNullOrWhiteSpace(AccessToken) || IsHexCasaLocalUser;
+    public bool IsAdmin => IsAuthenticated && Permissions.IsAdmin;
 
     public List<ActivityNotification> Notifications { get; } = new();
     public int UnreadNotifications => Notifications.Count(n => !n.IsRead);
@@ -250,7 +251,7 @@ public class CasaOsSessionState
         DisplayName = string.Empty;
         IsHexCasaLocalUser = false;
         HexCasaUserId = null;
-        Permissions = HexCasaPermissions.FullAdmin();
+        Permissions = HexCasaPermissions.None();
         IsDemoMode = false;
 
         await SafeRemoveStorageAsync("hexcasa_access_token");
