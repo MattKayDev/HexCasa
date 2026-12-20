@@ -67,6 +67,6 @@ body:
   - type: textarea
     id: logs
     attributes:
-      label: Screenshots or Logs (optional)
-      description: Paste any relevant container logs (`docker logs hexcasa`) or drag-and-drop screenshots here.
+      label: HexCasa Diagnostic Logs & Screenshots (strongly recommended)
+      description: Go to **HexCasa → Settings → Logs & Diagnostics → Download Logs (.log)** and attach or paste the log file here (passwords and tokens are automatically redacted). Including logs helps us identify the issue much faster!
       render: shell

@@ -24,6 +24,8 @@ builder.Services.AddSingleton<WebBookmarkStore>();
 builder.Services.AddSingleton<AlertChannelStore>();
 builder.Services.AddSingleton<AlertDispatcherService>();
 builder.Services.AddSingleton<HealthAlertEvaluator>();
+builder.Services.AddSingleton<DiagnosticLogService>();
+builder.Services.AddSingleton<ILoggerProvider, DiagnosticLoggerProvider>();
 builder.Services.AddSingleton<FileDownloadTokenStore>();
 builder.Services.AddScoped<CasaOsSessionState>();
 builder.Services.AddScoped<CasaOsApiClient>();
@@ -61,6 +63,13 @@ app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages:
 app.UseAntiforgery();
 
 app.MapGet("/health", (AppVersionService ver) => Results.Ok(new { status = "ok", app = "HexCasa", version = ver.CurrentVersion }));
+
+app.MapGet("/api/logs/download", (DiagnosticLogService diag, AppVersionService ver) =>
+{
+    var text = diag.ExportAllLogsText(ver.CurrentVersion);
+    var fileName = $"hexcasa-logs-{DateTime.UtcNow:yyyyMMdd-HHmm}.log";
+    return Results.File(System.Text.Encoding.UTF8.GetBytes(text), "text/plain; charset=utf-8", fileName);
+});
 
 app.MapGet("/api/files/download/{token}", async (
     string token,

@@ -38,12 +38,12 @@ A **HexOS-inspired Command Deck Web UI** built in **Blazor (.NET 10)** that runs
 
 ## Features
 
-- **HexOS Command Deck:** Obsidian & purple dark theme (with Light Mode toggle), custom HexCasa logo, live CPU / Memory / Storage / Network circular gauges (clickable into Usage), customizable widget visibility & ordering, Hide TBD Features toggle, and mobile-first iPhone Safari UX (no auto-zoom).
+- **HexOS Command Deck & Installable PWA:** Obsidian & purple dark theme (with Light Mode toggle), custom HexCasa logo, live CPU / Memory / Storage / Network circular gauges (clickable into Usage), customizable widget visibility & ordering, Hide TBD Features toggle, mobile-first iPhone Safari UX (no auto-zoom), and **full PWA ("Add to Home Screen")** support for a standalone full-screen app on iOS, Android, and desktop.
 - **Real-Time Per-App Usage:** Live per-container **CPU %**, **RAM (MB/GB & % of host)**, and **Storage / AppData** breakdown via CasaOS's native container usage API with configurable refresh rates (`2s`–`30s` or paused).
 - **Full File Manager & SMB Shares:** Browse `/DATA`, `/mnt`, and host directories with clickable breadcrumbs, search, sort, and List/Grid views; **drag-and-drop** multi-file uploads, **stream downloads, photo & video/audio playback**, **edit text/YAML/config files inline**, **zip & extract** archives, create files/folders, rename, copy/cut/paste across folders, bulk delete, and manage **CasaOS Samba (SMB) shares** in one place.
 - **Apps & App Center:** Start, stop, restart, remove, and inspect live container logs; edit any app with **Visual Settings** (including **App Icon URL** with live preview, **Export Compose YAML**, and **Check port conflicts** toggle) or raw **Docker Compose YAML**; pin **Custom Web Links**; open a 1-click **Container Shell (`docker exec`)**; install 1-click or customized apps from CasaOS App Stores; track live **App Deployment Progress**; and run **running-only update checks** with 1-click **Update / Update All**.
 - **Storage Pools (MergerFS & ZFS), Zero-Wipe Import & HDD Control:** Create non-destructive **MergerFS** pools or **ZFS** (Mirror / RAIDZ / Stripe) pools with scrub & export; **zero-wipe import** existing disks (`ext4`/`xfs`/`ntfs`/`btrfs`) and foreign ZFS pools from other machines; format single blank drives (`ext4`/`xfs`); mount SMB/CIFS & NFS into `/mnt/` with **persistent `/etc/fstab`**; and use the in-memory **SSH Drive Bridge** for **persistent `/etc/hdparm.conf` spindown & APM** and **non-waking SMART health**.
-- **Smart Alerts & Webhooks:** Real-time notifications to **Discord**, **Pushover**, **ntfy**, or **Custom JSON Webhooks** for high CPU/RAM, low disk space, high drive temperatures, and unexpectedly stopped apps — with per-alert cooldowns, Quiet Hours, 1-click test pings, and delivery history.
+- **Smart Alerts, Webhooks & Diagnostic Logging:** Real-time notifications to **Discord**, **Pushover**, **ntfy**, or **Custom JSON Webhooks** for high CPU/RAM, low disk space, high drive temperatures, and unexpectedly stopped apps (with cooldowns, Quiet Hours, and delivery history), plus built-in **Diagnostic Logging** with configurable detail levels (`Default` / `Verbose` / `Errors Only`), customizable retention (default **3 days**), live auto-refreshing log viewer with configurable entry count, automatic credential redaction, and 1-click `.log` export for troubleshooting.
 - **Remote Access & Multi-User RBAC:** Provider-agnostic Remote Access setup (**Tailscale**, **Cloudflare Tunnel**, **Nginx/Caddy Reverse Proxy**, or **WireGuard/Custom**) plus HexCasa-managed users with PBKDF2-SHA256 credentials and granular permissions (Admin, Apps, Storage, Shares, Terminal, Remote Access).
 - **Built-In Host & Container Terminal (SSH):** Interactive Linux shell and 1-click container `docker exec` shell right from HexCasa with mobile quick-command chips.
 - **Expert Mode, Self-Hiding & Versioning:** Jump straight into native CasaOS anytime, move CasaOS's Gateway port from Settings, hide the HexCasa container from HexCasa's own Apps list, and check for new HexCasa releases right from Settings.
@@ -103,14 +103,25 @@ Your CasaOS installation, Docker containers, and `/DATA` files remain untouched.
 
 ---
 
-## HexCasa Mobile App (iOS & Android Prototype)
+## HexCasa Mobile (PWA & Native App Prototype)
 
-An experimental native companion app lives under [`mobile/HexCasa.Mobile/`](mobile/HexCasa.Mobile/README.md) with multi-server profiles and automatic **Local LAN → Remote** fallback.
+- **Instant Mobile App (PWA):** Open HexCasa in iPhone Safari (**Share → Add to Home Screen**) or Android Chrome (**Install App**) for a full-screen standalone Home Screen app with safe-area notch support — zero cables or app store required.
+- **Native Companion App (Prototype):** An experimental `.NET 10 MAUI` app also lives under [`mobile/HexCasa.Mobile/`](mobile/HexCasa.Mobile/README.md) with multi-server profiles and automatic **Local LAN → Remote** fallback.
 
 > [!NOTE]
 > The mobile app is currently kept inside this repository for convenience while in early prototype development, and **will eventually move into its own dedicated repository** (`hexcasa-mobile`).
 >
 > GitHub Actions automatically builds the Android `.apk` artifact. iOS builds can be compiled and deployed locally via Xcode on macOS (see [`mobile/HexCasa.Mobile/README.md`](mobile/HexCasa.Mobile/README.md)).
+
+---
+
+## Troubleshooting & Reporting Issues
+
+If something isn't working as expected, please include your diagnostic logs when opening a [GitHub Issue](https://github.com/MattKayDev/HexCasa/issues/new/choose) so the problem can be identified quickly:
+
+1. Open **HexCasa → Settings → Logs & Diagnostics** (accessible from the mobile section menu on phones or the top tabs on desktop).
+2. Make sure **Diagnostic Logging** is enabled (you can set the detail level to **Default** for user actions + warnings/errors, or **Verbose** for full debug detail, choose how many days of logs to keep — **3 days** by default — and monitor entries live with configurable auto-refresh and entry count).
+3. Reproduce the issue, then click **Download Logs (.log)** and attach the file to your GitHub Issue. Passwords and auth tokens are automatically redacted.
 
 ---
 
