@@ -30,6 +30,7 @@ jobs:
       - name: Build Android APK
         run: |
           dotnet publish mobile/HexCasa.Mobile/HexCasa.Mobile.csproj \
+            -p:TargetFrameworks=net10.0-android \
             -f net10.0-android \
             -c Release \
             -p:AndroidPackageFormat=apk \
@@ -59,6 +60,7 @@ jobs:
       - name: Build unsigned iOS arm64 .app bundle
         run: |
           dotnet build mobile/HexCasa.Mobile/HexCasa.Mobile.csproj \
+            -p:TargetFrameworks=net10.0-ios \
             -f net10.0-ios \
             -c Release \
             -r ios-arm64 \
