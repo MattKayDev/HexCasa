@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using HexCasa.Models;
 
 namespace HexCasa.Services;
@@ -103,14 +104,19 @@ public class RemoteAccessService
         return result;
     }
 
+    private static readonly Regex SafeTunnelTokenRegex = new(@"^[A-Za-z0-9._=-]+$", RegexOptions.Compiled);
+
     public static string BuildCloudflaredCompose(string tunnelToken)
     {
         var safeToken = (tunnelToken ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(safeToken) || !SafeTunnelTokenRegex.IsMatch(safeToken))
+            throw new ArgumentException("Invalid Cloudflare tunnel token. Only base64/URL-safe token characters are allowed.", nameof(tunnelToken));
+
         return $"""
                 name: cloudflared-hexcasa
                 services:
                   cloudflared:
-                    image: cloudflare/cloudflared:latest
+                    image: cloudflare/cloudflared:2025.2.1
                     container_name: cloudflared-hexcasa
                     restart: unless-stopped
                     network_mode: host
@@ -127,7 +133,7 @@ public class RemoteAccessService
         name: nginx-proxy-manager
         services:
           npm:
-            image: jc21/nginx-proxy-manager:latest
+            image: jc21/nginx-proxy-manager:2.12.3
             container_name: nginx-proxy-manager
             restart: unless-stopped
             ports:

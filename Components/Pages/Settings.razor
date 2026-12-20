@@ -1427,7 +1427,17 @@
     {
         _deployingRemote = true;
         StateHasChanged();
-        var yaml = RemoteAccessService.BuildCloudflaredCompose(_cfTunnelToken);
+        string yaml;
+        try
+        {
+            yaml = RemoteAccessService.BuildCloudflaredCompose(_cfTunnelToken);
+        }
+        catch (ArgumentException ex)
+        {
+            _deployingRemote = false;
+            SetBanner(ex.Message, true);
+            return;
+        }
         var (ok, msg) = await Api.InstallCustomComposeAsync("cloudflared-hexcasa", yaml, dryRun: false);
         _deployingRemote = false;
         _cfTunnelToken = "";

@@ -1,7 +1,7 @@
 name: hexcasa
 services:
   hexcasa:
-    image: ghcr.io/mattkaydev/hexcasa:latest
+    image: ghcr.io/mattkaydev/hexcasa:0.15.2
     container_name: hexcasa
     restart: unless-stopped
     extra_hosts:
