@@ -3,6 +3,7 @@
 @inject ISystemBackend Api
 @inject RemoteAccessService RemoteAccess
 @inject AppVersionService AppVersion
+@inject DiagnosticLogService DiagLog
 @inject NavigationManager Nav
 @implements IDisposable
 
@@ -396,6 +397,7 @@
     {
         _mobileNavOpen = false;
         var rel = Nav.ToBaseRelativePath(e.Location).Trim('/');
+        DiagLog.LogAction("Nav", $"Visited /{(string.IsNullOrEmpty(rel) ? "dashboard" : rel)}");
         if (_ready && !Session.IsAuthenticated && !rel.Equals("login", StringComparison.OrdinalIgnoreCase))
         {
             Nav.NavigateTo("/login");

@@ -1,4 +1,5 @@
 @page "/settings"
+@implements IDisposable
 @inject CasaOsSessionState Session
 @inject ISystemBackend Api
 @inject RemoteAccessService RemoteAccess
@@ -8,6 +9,7 @@
 @inject AlertChannelStore AlertStore
 @inject AlertDispatcherService AlertDispatcher
 @inject HealthAlertEvaluator AlertEvaluator
+@inject DiagnosticLogService DiagLog
 @inject NavigationManager Nav
 
 @if (!Session.Permissions.IsAdmin)
@@ -20,17 +22,108 @@
 }
 
 <div style="display:flex; flex-direction:column; gap:22px;">
-    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:14px;">
+    <div class="settings-header">
         <div>
             <h1 style="margin:0; font-size:21px; font-weight:700;">System Settings</h1>
-            <p style="margin:4px 0 0; font-size:13px; color:var(--text-secondary);">Connection, Remote Access providers, HexCasa Users &amp; Permissions, and Power</p>
+            <p style="margin:4px 0 0; font-size:13px; color:var(--text-secondary);">Connection, Remote Access, Users, Alerts &amp; Diagnostics</p>
         </div>
 
-        <div class="tabs">
-            <button class="tab-btn @(_tab == "general" ? "active" : "")" @onclick='() => _tab = "general"'>General</button>
-            <button class="tab-btn @(_tab == "remote" ? "active" : "")" @onclick='() => _tab = "remote"'>Remote Access</button>
-            <button class="tab-btn @(_tab == "users" ? "active" : "")" @onclick='() => _tab = "users"'>Users &amp; Access (@_users.Count)</button>
-            <button class="tab-btn @(_tab == "alerts" ? "active" : "")" @onclick='() => { _tab = "alerts"; ReloadAlerts(); }'>Alerts &amp; Webhooks (@_alertDoc.Channels.Count)</button>
+        @* Desktop horizontal tab bar *@
+        <div class="tabs settings-tabs-desktop">
+            <button class="tab-btn @(_tab == "general" ? "active" : "")" @onclick='() => SelectTab("general")'>
+                General
+            </button>
+            <button class="tab-btn @(_tab == "remote" ? "active" : "")" @onclick='() => SelectTab("remote")'>
+                Remote Access
+            </button>
+            <button class="tab-btn @(_tab == "users" ? "active" : "")" @onclick='() => SelectTab("users")'>
+                Users &amp; Access <span class="settings-tab-count">@_users.Count</span>
+            </button>
+            <button class="tab-btn @(_tab == "alerts" ? "active" : "")" @onclick='() => SelectTab("alerts")'>
+                Alerts &amp; Webhooks <span class="settings-tab-count">@_alertDoc.Channels.Count</span>
+            </button>
+            <button class="tab-btn @(_tab == "logs" ? "active" : "")" @onclick='() => SelectTab("logs")'>
+                Logs &amp; Diagnostics
+            </button>
+        </div>
+
+        @* Mobile Settings section menu (iPhone / compact screens) *@
+        <div class="settings-mobile-menu">
+            <button type="button"
+                    class="settings-mobile-trigger @(_mobileMenuOpen ? "open" : "")"
+                    @onclick="() => _mobileMenuOpen = !_mobileMenuOpen"
+                    aria-expanded="@_mobileMenuOpen">
+                <span class="settings-mobile-trigger-left">
+                    <span class="settings-mobile-icon">
+                        @if (_tab == "general")
+                        {
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                        }
+                        else if (_tab == "remote")
+                        {
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                        }
+                        else if (_tab == "users")
+                        {
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                        }
+                        else if (_tab == "alerts")
+                        {
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+                        }
+                        else
+                        {
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+                        }
+                    </span>
+                    <span class="settings-mobile-trigger-text">
+                        <span class="settings-mobile-trigger-title">@CurrentTabTitle</span>
+                        <span class="settings-mobile-trigger-sub">@CurrentTabSubtitle</span>
+                    </span>
+                </span>
+                <svg class="settings-mobile-chevron @(_mobileMenuOpen ? "open" : "")" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+
+            @if (_mobileMenuOpen)
+            {
+                <div class="settings-mobile-dropdown" role="menu">
+                    <button type="button" class="settings-mobile-item @(_tab == "general" ? "active" : "")" @onclick='() => SelectTab("general")'>
+                        <span class="settings-mobile-item-main">
+                            <span class="settings-mobile-item-title">General</span>
+                            <span class="settings-mobile-item-sub">Connection, Expert Mode, UI &amp; Power</span>
+                        </span>
+                        @if (_tab == "general") { <span class="settings-mobile-check">✓</span> }
+                    </button>
+                    <button type="button" class="settings-mobile-item @(_tab == "remote" ? "active" : "")" @onclick='() => SelectTab("remote")'>
+                        <span class="settings-mobile-item-main">
+                            <span class="settings-mobile-item-title">Remote Access</span>
+                            <span class="settings-mobile-item-sub">Tailscale, Cloudflare &amp; Reverse Proxy</span>
+                        </span>
+                        @if (_tab == "remote") { <span class="settings-mobile-check">✓</span> }
+                    </button>
+                    <button type="button" class="settings-mobile-item @(_tab == "users" ? "active" : "")" @onclick='() => SelectTab("users")'>
+                        <span class="settings-mobile-item-main">
+                            <span class="settings-mobile-item-title">Users &amp; Access <span class="settings-tab-count">@_users.Count</span></span>
+                            <span class="settings-mobile-item-sub">HexCasa accounts &amp; role permissions</span>
+                        </span>
+                        @if (_tab == "users") { <span class="settings-mobile-check">✓</span> }
+                    </button>
+                    <button type="button" class="settings-mobile-item @(_tab == "alerts" ? "active" : "")" @onclick='() => SelectTab("alerts")'>
+                        <span class="settings-mobile-item-main">
+                            <span class="settings-mobile-item-title">Alerts &amp; Webhooks <span class="settings-tab-count">@_alertDoc.Channels.Count</span></span>
+                            <span class="settings-mobile-item-sub">Discord, Pushover, ntfy &amp; alert rules</span>
+                        </span>
+                        @if (_tab == "alerts") { <span class="settings-mobile-check">✓</span> }
+                    </button>
+                    <button type="button" class="settings-mobile-item @(_tab == "logs" ? "active" : "")" @onclick='() => SelectTab("logs")'>
+                        <span class="settings-mobile-item-main">
+                            <span class="settings-mobile-item-title">Logs &amp; Diagnostics</span>
+                            <span class="settings-mobile-item-sub">Log level, retention &amp; .log export</span>
+                        </span>
+                        @if (_tab == "logs") { <span class="settings-mobile-check">✓</span> }
+                    </button>
+                </div>
+            }
         </div>
     </div>
 
@@ -697,6 +790,163 @@
             }
         </div>
     }
+    else if (_tab == "logs")
+    {
+        @* GitHub Issue Guidance Banner *@
+        <div style="padding:14px 18px; border-radius:12px; background:var(--accent-dim); border:1px solid var(--border-strong); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+            <div style="font-size:13px; color:var(--text-primary); max-width:680px;">
+                <strong>Reporting a bug on GitHub?</strong> Please download and attach your diagnostic log file when opening an issue so we can quickly see what was clicked and which warnings or errors occurred. <em>(Passwords and tokens are automatically redacted.)</em>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <a class="btn btn-sm btn-primary" href="/api/logs/download" download>↓ Download Logs (.log)</a>
+                <a class="btn btn-sm" href="https://github.com/MattKayDev/HexCasa/issues/new/choose" target="_blank" rel="noopener noreferrer">Open GitHub Issue ↗</a>
+            </div>
+        </div>
+
+        @* Logging Configuration *@
+        <div class="hex-card">
+            <div class="hex-card-header" style="flex-wrap:wrap;">
+                <div>
+                    <h2 class="hex-card-title">Diagnostic Logging Settings</h2>
+                    <p class="hex-card-subtitle">Control log detail level and how many days of logs HexCasa keeps on disk</p>
+                </div>
+                <span class="badge badge-muted mono">@_diagFileCount file(s) • @FormatHelpers.FormatBytes((ulong)Math.Max(0, _diagTotalBytes))</span>
+            </div>
+
+            <div style="display:flex; flex-direction:column; gap:14px;">
+                <div class="hex-pref-row">
+                    <div>
+                        <div style="font-size:13.5px; font-weight:500;">Enable Diagnostic Logging</div>
+                        <div style="font-size:12px; color:var(--text-secondary);">Records errors, warnings, and key user actions into daily rotating log files</div>
+                    </div>
+                    <label class="hex-switch">
+                        <input type="checkbox" @bind="_diagCfg.Enabled" />
+                        <span class="hex-switch-slider"></span>
+                    </label>
+                </div>
+
+                <div class="hex-grid-2">
+                    <div>
+                        <label class="hex-label">Log Detail Level</label>
+                        <select class="hex-input" @bind="_diagCfg.Level">
+                            <option value="default">Default — Errors, Warnings &amp; User Actions (Recommended)</option>
+                            <option value="verbose">Verbose — Include Additional Diagnostic Details</option>
+                            <option value="errors">Errors Only — Minimal (Warnings &amp; Errors Only)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="hex-label">Log Retention Period</label>
+                        <select class="hex-input" @bind="_diagCfg.RetentionDays">
+                            <option value="1">1 Day</option>
+                            <option value="3">3 Days (Default)</option>
+                            <option value="7">7 Days</option>
+                            <option value="14">14 Days</option>
+                            <option value="30">30 Days</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+                    <button class="btn btn-primary" @onclick="SaveDiagConfig">Save Logging Settings</button>
+                    <a class="btn" href="/api/logs/download" download>↓ Download Logs</a>
+                    <button class="btn btn-danger" @onclick="ClearDiagLogs">Clear Stored Logs</button>
+                </div>
+            </div>
+        </div>
+
+        @* Live Recent Log Entries *@
+        <div class="hex-card">
+            <div class="hex-card-header" style="flex-wrap:wrap; gap:12px;">
+                <div>
+                    <h2 class="hex-card-title">Recent Diagnostic Entries (@_diagEntries.Count)</h2>
+                    <p class="hex-card-subtitle">
+                        Most recent actions, warnings, and errors
+                        @if (_diagAutoRefreshSec > 0)
+                        {
+                            <span> • Auto-refresh every @(_diagAutoRefreshSec)s</span>
+                        }
+                    </p>
+                </div>
+                <div class="diag-toolbar">
+                    <div class="tabs" style="padding:2px;">
+                        <button class="tab-btn @(_diagFilter == "all" ? "active" : "")" style="padding:5px 10px; font-size:12px;" @onclick='() => { _diagFilter = "all"; ReloadDiagLogs(); }'>All</button>
+                        <button class="tab-btn @(_diagFilter == "errors" ? "active" : "")" style="padding:5px 10px; font-size:12px;" @onclick='() => { _diagFilter = "errors"; ReloadDiagLogs(); }'>Errors &amp; Warnings</button>
+                        <button class="tab-btn @(_diagFilter == "actions" ? "active" : "")" style="padding:5px 10px; font-size:12px;" @onclick='() => { _diagFilter = "actions"; ReloadDiagLogs(); }'>User Actions</button>
+                    </div>
+                    <div class="diag-toolbar-selects">
+                        <select class="hex-input diag-select" aria-label="Entries to show" value="@_diagLimit" @onchange="OnDiagLimitChanged">
+                            <option value="10">Show 10</option>
+                            <option value="25">Show 25</option>
+                            <option value="50">Show 50</option>
+                            <option value="100">Show 100</option>
+                            <option value="250">Show 250</option>
+                        </select>
+                        <select class="hex-input diag-select" aria-label="Auto-refresh interval" value="@_diagAutoRefreshSec" @onchange="OnDiagAutoRefreshChanged">
+                            <option value="0">Auto: Off</option>
+                            <option value="2">Auto: 2s</option>
+                            <option value="5">Auto: 5s</option>
+                            <option value="10">Auto: 10s</option>
+                            <option value="30">Auto: 30s</option>
+                        </select>
+                        <button class="btn btn-sm" @onclick="() => ReloadDiagLogs()">Refresh</button>
+                    </div>
+                </div>
+            </div>
+
+            @if (_diagEntries.Count == 0)
+            {
+                <div style="padding:24px 0; text-align:center; color:var(--text-muted); font-size:13px;">No matching log entries recorded yet.</div>
+            }
+            else
+            {
+                @* Desktop table view *@
+                <div class="diag-table-wrap">
+                    <table class="hex-table">
+                        <thead>
+                            <tr>
+                                <th>Time (UTC)</th>
+                                <th>Level</th>
+                                <th>Source</th>
+                                <th>Message</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var entry in _diagEntries)
+                            {
+                                <tr>
+                                    <td class="mono" style="font-size:11.5px; white-space:nowrap; color:var(--text-secondary);">@entry.TimestampUtc.ToString("MM-dd HH:mm:ss")</td>
+                                    <td>
+                                        <span class="badge @(entry.Level == "ERROR" ? "badge-amber" : entry.Level == "WARN" ? "badge-purple" : entry.Level == "ACTION" ? "badge-green" : "badge-muted") mono" style="font-size:10.5px;">
+                                            @entry.Level
+                                        </span>
+                                    </td>
+                                    <td class="mono" style="font-size:12px; color:var(--text-secondary);">@entry.Category</td>
+                                    <td style="font-size:12.5px; word-break:break-word;">@entry.Message</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+
+                @* Mobile stacked card list (no nested scroll trap on iPhone) *@
+                <div class="diag-mobile-list">
+                    @foreach (var entry in _diagEntries)
+                    {
+                        <div class="diag-mobile-row">
+                            <div class="diag-mobile-meta">
+                                <span class="badge @(entry.Level == "ERROR" ? "badge-amber" : entry.Level == "WARN" ? "badge-purple" : entry.Level == "ACTION" ? "badge-green" : "badge-muted") mono" style="font-size:10px;">
+                                    @entry.Level
+                                </span>
+                                <span class="mono diag-mobile-cat">@entry.Category</span>
+                                <span class="mono diag-mobile-time">@entry.TimestampUtc.ToString("MM-dd HH:mm:ss")</span>
+                            </div>
+                            <div class="diag-mobile-msg">@entry.Message</div>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    }
 </div>
 
 @* Add / Edit Alert Channel Modal *@
@@ -937,6 +1187,46 @@
     ];
 
     private string _tab = "general";
+    private bool _mobileMenuOpen;
+
+    private string CurrentTabTitle => _tab switch
+    {
+        "remote" => "Remote Access",
+        "users" => $"Users & Access ({_users.Count})",
+        "alerts" => $"Alerts & Webhooks ({_alertDoc.Channels.Count})",
+        "logs" => "Logs & Diagnostics",
+        _ => "General"
+    };
+
+    private string CurrentTabSubtitle => _tab switch
+    {
+        "remote" => "Tailscale, Cloudflare & Reverse Proxy",
+        "users" => "HexCasa accounts & role permissions",
+        "alerts" => "Discord, Pushover, ntfy & alert rules",
+        "logs" => "Log level, retention & .log export",
+        _ => "Connection, Expert Mode, UI & Power"
+    };
+
+    private void SelectTab(string tab)
+    {
+        _tab = tab;
+        _mobileMenuOpen = false;
+        DiagLog.LogAction("Settings", $"Opened tab: {tab}");
+        if (tab == "alerts")
+        {
+            StopDiagAutoRefresh();
+            ReloadAlerts();
+        }
+        else if (tab == "logs")
+        {
+            ReloadDiagLogs(reloadConfig: true);
+            StartDiagAutoRefresh();
+        }
+        else
+        {
+            StopDiagAutoRefresh();
+        }
+    }
     private string _serverUrl = "";
     private string _selfContainerName = "hexcasa";
     private int _gatewayPort = 80;
@@ -967,6 +1257,13 @@
     private string _proxySnippetTab = "nginx";
     private bool _testingRemote;
     private RemoteReachabilityResult? _remoteTestResult;
+
+    // Diagnostic Logging state
+    private DiagnosticLogConfig _diagCfg = new();
+    private List<DiagnosticLogEntry> _diagEntries = new();
+    private string _diagFilter = "all";
+    private int _diagFileCount;
+    private long _diagTotalBytes;
 
     // Alerts & Webhooks state
     private AlertConfigDocument _alertDoc = new();
@@ -1000,6 +1297,7 @@
         };
         _users = UserStore.GetAllUsers();
         _alertDoc = AlertStore.GetSnapshot();
+        ReloadDiagLogs(reloadConfig: true);
 
         if (Session.IsAuthenticated && Session.Permissions.IsAdmin)
         {
@@ -1229,6 +1527,95 @@
             ? $"Triggered image pull for '{containerName}' on CasaOS. Wait ~20 seconds and refresh to load the newest HexCasa build."
             : $"Could not update '{containerName}' via CasaOS ({msg}). If installed via OS installer, run: docker compose -f /opt/hexcasa/docker-compose.yml pull && docker compose -f /opt/hexcasa/docker-compose.yml up -d",
             !ok);
+    }
+
+    private int _diagLimit = 25;
+    private int _diagAutoRefreshSec = 5;
+    private CancellationTokenSource? _diagRefreshCts;
+
+    private void ReloadDiagLogs(bool reloadConfig = false)
+    {
+        if (reloadConfig)
+            _diagCfg = DiagLog.GetConfig();
+        _diagEntries = DiagLog.GetRecent(_diagFilter == "all" ? null : _diagFilter, _diagLimit);
+        (_diagFileCount, _diagTotalBytes) = DiagLog.GetDiskStats();
+    }
+
+    private void OnDiagLimitChanged(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var limit))
+        {
+            _diagLimit = Math.Clamp(limit, 10, 250);
+            ReloadDiagLogs();
+        }
+    }
+
+    private void OnDiagAutoRefreshChanged(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var sec))
+        {
+            _diagAutoRefreshSec = Math.Clamp(sec, 0, 60);
+            if (_tab == "logs" && _diagAutoRefreshSec > 0)
+                StartDiagAutoRefresh();
+            else
+                StopDiagAutoRefresh();
+        }
+    }
+
+    private void StartDiagAutoRefresh()
+    {
+        StopDiagAutoRefresh();
+        if (_diagAutoRefreshSec <= 0 || _tab != "logs") return;
+
+        var cts = new CancellationTokenSource();
+        _diagRefreshCts = cts;
+        var intervalSec = _diagAutoRefreshSec;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var timer = new PeriodicTimer(TimeSpan.FromSeconds(intervalSec));
+                while (await timer.WaitForNextTickAsync(cts.Token))
+                {
+                    await InvokeAsync(() =>
+                    {
+                        if (cts.IsCancellationRequested || _tab != "logs") return;
+                        ReloadDiagLogs(reloadConfig: false);
+                        StateHasChanged();
+                    });
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch { }
+        });
+    }
+
+    private void StopDiagAutoRefresh()
+    {
+        try { _diagRefreshCts?.Cancel(); } catch { }
+        try { _diagRefreshCts?.Dispose(); } catch { }
+        _diagRefreshCts = null;
+    }
+
+    public void Dispose()
+    {
+        StopDiagAutoRefresh();
+    }
+
+    private void SaveDiagConfig()
+    {
+        DiagLog.SaveConfig(_diagCfg);
+        DiagLog.LogAction("Settings", $"Updated diagnostic logging (Enabled={_diagCfg.Enabled}, Level={_diagCfg.Level}, Retention={_diagCfg.RetentionDays}d)");
+        ReloadDiagLogs(reloadConfig: true);
+        SetBanner($"Saved diagnostic logging settings ({_diagCfg.Level}, keeping {_diagCfg.RetentionDays} day(s) of logs).", false);
+    }
+
+    private void ClearDiagLogs()
+    {
+        DiagLog.ClearAllLogs();
+        ReloadDiagLogs(reloadConfig: false);
+        SetBanner("Cleared all stored diagnostic log files.", false);
     }
 
     private void ReloadAlerts() => _alertDoc = AlertStore.GetSnapshot();
