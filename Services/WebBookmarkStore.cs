@@ -57,6 +57,14 @@ public class WebBookmarkStore
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != "http" && uri.Scheme != "https"))
             return (false, "URL must start with http:// or https://");
 
+        var cleanIconUrl = iconUrl?.Trim() ?? string.Empty;
+        if (!string.IsNullOrEmpty(cleanIconUrl) &&
+            (!Uri.TryCreate(cleanIconUrl, UriKind.Absolute, out var iconUri) ||
+             (iconUri.Scheme != Uri.UriSchemeHttp && iconUri.Scheme != Uri.UriSchemeHttps)))
+        {
+            return (false, "Icon URL must start with http:// or https://");
+        }
+
         lock (_lock)
         {
             _items.Add(new WebBookmark
@@ -64,7 +72,7 @@ public class WebBookmarkStore
                 Id = Guid.NewGuid().ToString("N")[..10],
                 Title = title,
                 Url = url,
-                IconUrl = iconUrl?.Trim() ?? "",
+                IconUrl = cleanIconUrl,
                 Category = string.IsNullOrWhiteSpace(category) ? "External" : category.Trim()
             });
             Save();
