@@ -33,23 +33,10 @@ public class WebBookmarkStore
         Load();
     }
 
-    public List<WebBookmark> GetAll(bool isDemoMode = false)
+    public List<WebBookmark> GetAll()
     {
         lock (_lock)
         {
-            if (isDemoMode && _items.Count == 0)
-            {
-                return
-                [
-                    new()
-                    {
-                        Id = "demo-router",
-                        Title = "Router Admin",
-                        Url = "http://192.168.0.1",
-                        Category = "Network"
-                    }
-                ];
-            }
             return _items.Select(b => new WebBookmark
             {
                 Id = b.Id,

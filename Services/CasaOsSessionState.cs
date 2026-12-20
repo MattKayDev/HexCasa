@@ -21,7 +21,6 @@ public class CasaOsSessionState
     public HexCasaPermissions Permissions { get; private set; } = HexCasaPermissions.None();
     public bool IsRemoteConnection { get; private set; }
     public string CasaOsVersion { get; set; } = "0.4.15";
-    public bool IsDemoMode { get; private set; }
     public bool IsDarkMode { get; private set; } = true;
     public int PollingIntervalSeconds { get; set; } = 3;
     public bool HideSelfInAppsList { get; private set; } = true;
@@ -81,8 +80,10 @@ public class CasaOsSessionState
             var savedRefresh = await _js.InvokeAsync<string?>("localStorage.getItem", "hexcasa_refresh_token");
             var savedUser = await _js.InvokeAsync<string?>("localStorage.getItem", "hexcasa_username");
             var savedLocalId = await _js.InvokeAsync<string?>("localStorage.getItem", "hexcasa_local_user_id");
-            var savedDemo = await _js.InvokeAsync<string?>("localStorage.getItem", "hexcasa_demo");
             var savedTheme = await _js.InvokeAsync<string?>("localStorage.getItem", "hexcasa_theme");
+
+            // Proactively purge any legacy Demo Mode key from previous versions
+            await SafeRemoveStorageAsync("hexcasa_demo");
 
             if (!string.IsNullOrWhiteSpace(savedLocalId))
             {
@@ -97,7 +98,6 @@ public class CasaOsSessionState
                     Permissions = localUser.Permissions;
                     AccessToken = _userStore.BackendServiceAccessToken;
                     RefreshToken = _userStore.BackendServiceRefreshToken;
-                    IsDemoMode = false;
                 }
             }
             else if (!string.IsNullOrWhiteSpace(savedToken))
@@ -108,15 +108,7 @@ public class CasaOsSessionState
                 DisplayName = Username;
                 Permissions = HexCasaPermissions.FullAdmin();
                 IsHexCasaLocalUser = false;
-                IsDemoMode = false;
                 _userStore.RegisterBackendServiceSession(ServerUrl, AccessToken, RefreshToken);
-            }
-            else if (savedDemo == "true")
-            {
-                IsDemoMode = true;
-                Username = "demo";
-                DisplayName = "Demo Admin";
-                Permissions = HexCasaPermissions.FullAdmin();
             }
 
             if (savedTheme == "light")
@@ -177,7 +169,6 @@ public class CasaOsSessionState
         IsHexCasaLocalUser = false;
         HexCasaUserId = null;
         Permissions = HexCasaPermissions.FullAdmin();
-        IsDemoMode = false;
 
         _userStore.RegisterBackendServiceSession(ServerUrl, AccessToken, RefreshToken);
 
@@ -202,7 +193,6 @@ public class CasaOsSessionState
         Permissions = user.Permissions;
         AccessToken = _userStore.BackendServiceAccessToken;
         RefreshToken = _userStore.BackendServiceRefreshToken;
-        IsDemoMode = false;
 
         await SafeSetStorageAsync("hexcasa_server_url", ServerUrl);
         await SafeSetStorageAsync("hexcasa_local_user_id", user.Id);
@@ -224,24 +214,6 @@ public class CasaOsSessionState
         NotifyStateChanged();
     }
 
-    public async Task EnterDemoModeAsync(string? serverUrl = null)
-    {
-        if (!string.IsNullOrWhiteSpace(serverUrl))
-            ServerUrl = NormalizeUrl(serverUrl);
-
-        IsDemoMode = true;
-        Username = "demo";
-        AccessToken = string.Empty;
-        RefreshToken = string.Empty;
-
-        await SafeSetStorageAsync("hexcasa_server_url", ServerUrl);
-        await SafeSetStorageAsync("hexcasa_demo", "true");
-        await SafeRemoveStorageAsync("hexcasa_access_token");
-
-        AddNotification("Demo Mode Active", $"Previewing HexCasa UI. Sign in anytime to control {ServerUrl} live.", "info");
-        NotifyStateChanged();
-    }
-
     public async Task SignOutAsync()
     {
         AccessToken = string.Empty;
@@ -252,7 +224,6 @@ public class CasaOsSessionState
         IsHexCasaLocalUser = false;
         HexCasaUserId = null;
         Permissions = HexCasaPermissions.None();
-        IsDemoMode = false;
 
         await SafeRemoveStorageAsync("hexcasa_access_token");
         await SafeRemoveStorageAsync("hexcasa_refresh_token");

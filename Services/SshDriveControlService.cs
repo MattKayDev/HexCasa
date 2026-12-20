@@ -68,19 +68,6 @@ public class SshDriveControlService : IDisposable
         if (string.IsNullOrWhiteSpace(host) || string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
             return (false, "Host, username, and password are required.");
 
-        if (_session.IsDemoMode)
-        {
-            _host = host.Trim();
-            _port = port;
-            _username = username.Trim();
-            _password = password;
-            IsConnected = true;
-            HdparmInstalled = true;
-            SmartctlInstalled = true;
-            OnChange?.Invoke();
-            return (true, "Connected to SSH Drive Bridge (Demo Mode).");
-        }
-
         try
         {
             return await Task.Run(() =>
@@ -164,13 +151,6 @@ public class SshDriveControlService : IDisposable
 
     public async Task<(bool Ok, string Message)> InstallHdparmAsync()
     {
-        if (_session.IsDemoMode)
-        {
-            HdparmInstalled = true;
-            OnChange?.Invoke();
-            return (true, "Installed hdparm (Demo).");
-        }
-
         var (ok, _, err) = await RunSudoCommandAsync("apt-get update -qq && apt-get install -y -qq hdparm");
         if (ok)
         {
@@ -188,13 +168,6 @@ public class SshDriveControlService : IDisposable
         if (!ValidateDevice(devicePath))
         {
             status.State = "Invalid Device";
-            return status;
-        }
-
-        if (_session.IsDemoMode)
-        {
-            status.State = devicePath.Contains("nvme") ? "NVMe (Always On)" : "Active / Idle";
-            status.RawOutput = $"{devicePath}:\n drive state is: active/idle";
             return status;
         }
 
@@ -230,12 +203,6 @@ public class SshDriveControlService : IDisposable
         if (devicePath.Contains("nvme", StringComparison.OrdinalIgnoreCase))
             return (false, "Spin down only applies to mechanical SATA/USB HDDs (not NVMe SSDs).");
 
-        if (_session.IsDemoMode)
-        {
-            _session.AddNotification("Drive Spun Down", $"Sent standby command to {devicePath} (Demo).", "success");
-            return (true, $"{devicePath} put into standby (Demo).");
-        }
-
         var (ok, output, err) = await RunSudoCommandAsync($"hdparm -y {devicePath}");
         if (ok)
         {
@@ -252,12 +219,6 @@ public class SshDriveControlService : IDisposable
         if (!ValidateDevice(devicePath)) return (false, "Invalid block device path.");
         if (hdparmCode < 0 || hdparmCode > 251) return (false, "Invalid hdparm -S value.");
 
-        if (_session.IsDemoMode)
-        {
-            _session.AddNotification("Spindown Timer Updated", $"{devicePath}: {label} (Demo).", "success");
-            return (true, $"Set spindown timer on {devicePath} to {label} (Demo).");
-        }
-
         var (ok, output, err) = await RunSudoCommandAsync($"hdparm -S {hdparmCode} {devicePath}");
         if (ok)
         {
@@ -273,12 +234,6 @@ public class SshDriveControlService : IDisposable
         if (!ValidateDevice(devicePath)) return (false, "Invalid block device path.");
         if (apmLevel < 1 || apmLevel > 255) return (false, "APM level must be 1–255.");
 
-        if (_session.IsDemoMode)
-        {
-            _session.AddNotification("APM Updated", $"{devicePath}: {label} (Demo).", "success");
-            return (true, $"Set APM on {devicePath} to {label} (Demo).");
-        }
-
         var (ok, output, err) = await RunSudoCommandAsync($"hdparm -B {apmLevel} {devicePath}");
         if (ok)
         {
@@ -293,15 +248,6 @@ public class SshDriveControlService : IDisposable
     {
         var report = new DriveWakeReport { DevicePath = devicePath };
         if (!ValidateDevice(devicePath)) return report;
-
-        if (_session.IsDemoMode)
-        {
-            report.LazyInitRunning = false;
-            report.ActiveProcesses = "No active file handles found on mount point (Demo).";
-            report.SmartSummary = "SMART Health: PASSED (checked with -n standby)";
-            report.RawDiagnostics = "ext4lazyinit: not running\nOpen handles: none\nTip: CasaOS LocalStorage polls disks periodically; setting APM=127 + 15m spindown helps keep idle 16TB drives quiet.";
-            return report;
-        }
 
         var sb = new StringBuilder();
 
@@ -344,21 +290,11 @@ public class SshDriveControlService : IDisposable
     // Persistent /etc/hdparm.conf & Full Non-Waking SMART Details
     // =========================================================================
 
-    private static readonly HashSet<string> DemoPersistedDrives = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly HashSet<string> DemoFstabMounts = new(StringComparer.OrdinalIgnoreCase) { "/DATA", "/" };
-
     public async Task<(bool Ok, string Message)> PersistHdparmConfigAsync(string devicePath, int? spindownCode, int? apmLevel)
     {
         if (!ValidateDevice(devicePath)) return (false, "Invalid block device path.");
         if (devicePath.Contains("nvme", StringComparison.OrdinalIgnoreCase))
             return (false, "NVMe SSDs do not use /etc/hdparm.conf.");
-
-        if (_session.IsDemoMode)
-        {
-            DemoPersistedDrives.Add(devicePath);
-            _session.AddNotification("hdparm Persisted", $"Saved /etc/hdparm.conf rule for {devicePath} (Demo).", "success");
-            return (true, $"Persisted hdparm settings for {devicePath} in /etc/hdparm.conf (Demo).");
-        }
 
         if (!IsConnected) return (false, "Connect the SSH Bridge first.");
 
@@ -400,11 +336,6 @@ public class SshDriveControlService : IDisposable
     public async Task<(bool Ok, string Message)> RemovePersistedHdparmAsync(string devicePath)
     {
         if (!ValidateDevice(devicePath)) return (false, "Invalid block device path.");
-        if (_session.IsDemoMode)
-        {
-            DemoPersistedDrives.Remove(devicePath);
-            return (true, $"Removed /etc/hdparm.conf rule for {devicePath} (Demo).");
-        }
         if (!IsConnected) return (false, "Connect the SSH Bridge first.");
 
         var devName = Regex.Replace(Path.GetFileName(devicePath.Trim()), @"[^a-zA-Z0-9_-]", "");
@@ -415,7 +346,6 @@ public class SshDriveControlService : IDisposable
     public async Task<HashSet<string>> GetPersistedHdparmDrivesAsync()
     {
         var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (_session.IsDemoMode) return new HashSet<string>(DemoPersistedDrives, StringComparer.OrdinalIgnoreCase);
         if (!IsConnected) return set;
 
         var (ok, outText, _) = await RunSudoCommandAsync("grep -oE '# HEXCASA-START-[a-zA-Z0-9_-]+' /etc/hdparm.conf 2>/dev/null || true");
@@ -433,20 +363,6 @@ public class SshDriveControlService : IDisposable
     {
         var details = new SmartHealthDetails { DevicePath = devicePath };
         if (!ValidateDevice(devicePath)) return details;
-
-        if (_session.IsDemoMode)
-        {
-            return new SmartHealthDetails
-            {
-                DevicePath = devicePath,
-                Health = "PASSED",
-                Temperature = "33 °C",
-                PowerOnHours = "4,128 hrs",
-                LoadCycleCount = "1,420",
-                ReallocatedSectors = "0",
-                RawOutput = $"smartctl -n standby -H -A {devicePath}\nSMART overall-health self-assessment test result: PASSED\n  5 Reallocated_Sector_Ct   0\n  9 Power_On_Hours          4128\n193 Load_Cycle_Count        1420\n194 Temperature_Celsius     33 (Demo)"
-            };
-        }
 
         if (!IsConnected)
         {
@@ -510,7 +426,6 @@ public class SshDriveControlService : IDisposable
     public async Task<HashSet<string>> GetFstabMountPointsAsync()
     {
         var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (_session.IsDemoMode) return new HashSet<string>(DemoFstabMounts, StringComparer.OrdinalIgnoreCase);
         if (!IsConnected) return set;
 
         var (ok, outText, _) = await RunSudoCommandAsync("awk '!/^#/ && NF>=2 {print $2}' /etc/fstab 2>/dev/null || true");
@@ -533,13 +448,6 @@ public class SshDriveControlService : IDisposable
 
         if (!SafeMountRegex.IsMatch(mountPoint))
             return (false, "Mount point contains unsupported characters.");
-
-        if (_session.IsDemoMode)
-        {
-            DemoFstabMounts.Add(mountPoint);
-            _session.AddNotification("Mount Persisted", $"{mountPoint} added to /etc/fstab (Demo).", "success");
-            return (true, $"{mountPoint} is now persistent across reboots (/etc/fstab, Demo).");
-        }
 
         if (!IsConnected) return (false, "Connect the SSH Bridge first to write /etc/fstab.");
 
@@ -608,12 +516,6 @@ public class SshDriveControlService : IDisposable
     public async Task<(bool Ok, string Message)> RemoveMountFromFstabAsync(string mountPoint)
     {
         if (!SafeMountRegex.IsMatch(mountPoint)) return (false, "Invalid mount point.");
-
-        if (_session.IsDemoMode)
-        {
-            DemoFstabMounts.Remove(mountPoint);
-            return (true, $"Removed {mountPoint} from /etc/fstab (Demo).");
-        }
         if (!IsConnected) return (false, "Connect the SSH Bridge first.");
 
         var slug = Regex.Replace(Path.GetFileName(mountPoint.TrimEnd('/')), @"[^a-zA-Z0-9_-]", "_");
@@ -632,18 +534,6 @@ public class SshDriveControlService : IDisposable
     public async Task<HexCasa.Models.TailscaleStatusInfo> CheckTailscaleStatusAsync()
     {
         var info = new HexCasa.Models.TailscaleStatusInfo();
-        if (_session.IsDemoMode)
-        {
-            return new HexCasa.Models.TailscaleStatusInfo
-            {
-                Installed = true,
-                Running = true,
-                TailscaleIp = "100.104.22.18",
-                DnsName = "casaos-nas.tail8f2a1.ts.net",
-                RawStatus = "100.104.22.18  casaos-nas  linux  active (Demo)"
-            };
-        }
-
         if (!IsConnected)
         {
             info.RawStatus = "Connect the SSH Bridge first to inspect Tailscale on the host.";
@@ -671,9 +561,6 @@ public class SshDriveControlService : IDisposable
 
     public async Task<(bool Ok, string Message)> InstallTailscaleAsync()
     {
-        if (_session.IsDemoMode)
-            return (true, "Tailscale installed (Demo).");
-
         var (ok, _, err) = await RunSudoCommandAsync("curl -fsSL https://tailscale.com/install.sh | sh");
         return ok
             ? (true, "Tailscale installed! Open the Terminal tab and run 'sudo tailscale up' to authenticate.")

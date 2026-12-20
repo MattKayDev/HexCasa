@@ -145,7 +145,7 @@
                         <h2 class="hex-card-title">System Backend (@Api.Backend.DisplayName)</h2>
                         <p class="hex-card-subtitle">@Api.Backend.Description</p>
                     </div>
-                    <span class="badge @(Session.IsDemoMode ? "badge-amber" : "badge-green")">@(Session.IsDemoMode ? "Demo Mode" : "Live")</span>
+                    <span class="badge badge-green">Live</span>
                 </div>
 
                 <div style="display:flex; flex-direction:column; gap:14px;">
@@ -1312,14 +1312,12 @@
     private HexCasaUpdateCheck? _selfUpdateCheck;
     private bool _checkingSelfUpdate;
     private bool _pullingSelfUpdate;
-    private bool _demoSelfUpdateTriggered;
-    private string? _demoSelfUpdateMessage;
     private bool _showSelfUpdateModal;
     private bool _selfUpdateModalError;
     private string _selfUpdateModalMessage = "";
 
-    private bool IsSelfUpdateLocked => Session.IsDemoMode ? _demoSelfUpdateTriggered : AppVersion.SelfUpdateTriggered;
-    private string? SelfUpdateBannerText => Session.IsDemoMode ? _demoSelfUpdateMessage : AppVersion.SelfUpdateStatusMessage;
+    private bool IsSelfUpdateLocked => AppVersion.SelfUpdateTriggered;
+    private string? SelfUpdateBannerText => AppVersion.SelfUpdateStatusMessage;
 
     // Remote Access state
     private RemoteAccessConfig _remoteCfg = new();
@@ -1625,23 +1623,11 @@
 
         if (ok)
         {
-            if (Session.IsDemoMode)
-            {
-                var demoMsg = $"Simulated image pull for '{containerName}' (v{_selfUpdateCheck.LatestVersion}) in Demo Mode. Reloading the page resets Demo Mode.";
-                _demoSelfUpdateTriggered = true;
-                _demoSelfUpdateMessage = "Demo Mode update simulated — reload the page to reset.";
-                _selfUpdateModalError = false;
-                _selfUpdateModalMessage = demoMsg;
-                DiagLog.LogAction("Settings", demoMsg);
-            }
-            else
-            {
-                var successMsg = $"Triggered image pull for '{containerName}' on CasaOS (v{_selfUpdateCheck.LatestVersion}).";
-                AppVersion.MarkSelfUpdateTriggered($"Update triggered for '{containerName}' — waiting for container restart. Reload in ~20–30s.");
-                _selfUpdateModalError = false;
-                _selfUpdateModalMessage = successMsg;
-                DiagLog.LogAction("Settings", successMsg);
-            }
+            var successMsg = $"Triggered image pull for '{containerName}' on CasaOS (v{_selfUpdateCheck.LatestVersion}).";
+            AppVersion.MarkSelfUpdateTriggered($"Update triggered for '{containerName}' — waiting for container restart. Reload in ~20–30s.");
+            _selfUpdateModalError = false;
+            _selfUpdateModalMessage = successMsg;
+            DiagLog.LogAction("Settings", successMsg);
         }
         else
         {

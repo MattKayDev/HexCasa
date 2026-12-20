@@ -84,15 +84,6 @@ app.MapGet("/api/files/download/{token}", async (
     var fileName = Path.GetFileName(grant.FilePath.TrimEnd('/'));
     if (string.IsNullOrWhiteSpace(fileName)) fileName = "download";
 
-    if (grant.IsDemoMode)
-    {
-        var demoBytes = DemoDataProvider.GetDemoFileBytes(grant.FilePath);
-        var contentType = GetMimeType(fileName);
-        if (inline == true)
-            return Results.Bytes(demoBytes, contentType);
-        return Results.File(demoBytes, contentType, fileName);
-    }
-
     var client = httpFactory.CreateClient("CasaOsFiles");
     using var req = new HttpRequestMessage(HttpMethod.Get,
         $"{grant.ServerUrl}/v1/file?path={Uri.EscapeDataString(grant.FilePath)}");

@@ -69,60 +69,6 @@ public class StoragePoolService
     private readonly SshDriveControlService _ssh;
     private readonly CasaOsSessionState _session;
 
-    // Demo Mode in-memory state
-    private static readonly List<MergerFsPoolInfo> DemoMergerPools =
-    [
-        new()
-        {
-            Name = "MediaPool",
-            MountPoint = "/mnt/MediaPool",
-            SourceBranches = ["/mnt/Disk1-16TB", "/mnt/Disk2-16TB"],
-            TotalBytes = 32UL * 1024 * 1024 * 1024 * 1024,
-            UsedBytes = 9_800UL * 1024 * 1024 * 1024,
-            AvailBytes = 22_968UL * 1024 * 1024 * 1024,
-            PersistedInFstab = true
-        }
-    ];
-
-    private static readonly List<ZfsPoolInfo> DemoZfsPools =
-    [
-        new()
-        {
-            Name = "vault",
-            Health = "ONLINE",
-            SizeBytes = 16UL * 1024 * 1024 * 1024 * 1024,
-            AllocBytes = 4_200UL * 1024 * 1024 * 1024,
-            FreeBytes = 12_184UL * 1024 * 1024 * 1024,
-            CapacityPercent = 25.6,
-            MountPoint = "/mnt/vault"
-        }
-    ];
-
-    private static readonly List<ImportableDiskPartition> DemoImportPartitions =
-    [
-        new()
-        {
-            DevicePath = "/dev/sdc1",
-            DiskModel = "ST16000VN001-2RV103 (Seagate IronWolf 16TB)",
-            Label = "Archive16TB",
-            FsType = "ext4",
-            Uuid = "a4f9c210-81d3-4b92-9f44-1c2d3e4f5a6b",
-            SizeBytes = 16UL * 1024 * 1024 * 1024 * 1024,
-            SuggestedMountPoint = "/mnt/Archive16TB"
-        }
-    ];
-
-    private static readonly List<ImportableZfsPool> DemoImportZfs =
-    [
-        new()
-        {
-            PoolName = "truenas-tank",
-            PoolId = "1482930184729104821",
-            State = "ONLINE",
-            RawStatus = "  pool: truenas-tank\n    id: 1482930184729104821\n state: ONLINE\nconfig:\n\ttruenas-tank  ONLINE\n\t  mirror-0    ONLINE\n\t    sdd       ONLINE\n\t    sde       ONLINE"
-        }
-    ];
-
     public StoragePoolService(SshDriveControlService ssh, CasaOsSessionState session)
     {
         _ssh = ssh;
@@ -131,19 +77,6 @@ public class StoragePoolService
 
     public async Task<StoragePoolOverview> GetOverviewAsync()
     {
-        if (_session.IsDemoMode)
-        {
-            return new StoragePoolOverview
-            {
-                MergerFsInstalled = true,
-                ZfsInstalled = true,
-                MergerFsPools = DemoMergerPools.ToList(),
-                ZfsPools = DemoZfsPools.ToList(),
-                ImportablePartitions = DemoImportPartitions.ToList(),
-                ImportableZfsPools = DemoImportZfs.ToList()
-            };
-        }
-
         var overview = new StoragePoolOverview();
         if (!_ssh.IsConnected) return overview;
 
@@ -220,9 +153,6 @@ public class StoragePoolService
         if (packageName != "mergerfs" && packageName != "zfsutils-linux")
             return (false, "Unsupported package.");
 
-        if (_session.IsDemoMode)
-            return (true, $"Installed {packageName} (Demo).");
-
         if (!_ssh.IsConnected) return (false, "Connect the SSH Bridge first.");
 
         var (ok, _, err) = await _ssh.RunSudoCommandAsync(
@@ -252,23 +182,6 @@ public class StoragePoolService
             return (false, "Select at least 2 mounted directories to pool with MergerFS.");
 
         var mountPoint = $"/mnt/{poolName}";
-
-        if (_session.IsDemoMode)
-        {
-            DemoMergerPools.RemoveAll(p => p.Name.Equals(poolName, StringComparison.OrdinalIgnoreCase));
-            DemoMergerPools.Add(new MergerFsPoolInfo
-            {
-                Name = poolName,
-                MountPoint = mountPoint,
-                SourceBranches = cleanSources,
-                TotalBytes = (ulong)cleanSources.Count * 16UL * 1024 * 1024 * 1024 * 1024,
-                UsedBytes = 1200UL * 1024 * 1024 * 1024,
-                AvailBytes = (ulong)cleanSources.Count * 15UL * 1024 * 1024 * 1024 * 1024,
-                PersistedInFstab = persistInFstab
-            });
-            _session.AddNotification("MergerFS Pool Created", $"Pooled {cleanSources.Count} paths into {mountPoint} (Demo).", "success");
-            return (true, $"Created MergerFS pool at {mountPoint} (Demo).");
-        }
 
         if (!_ssh.IsConnected) return (false, "Connect the SSH Bridge first.");
 
@@ -304,12 +217,6 @@ public class StoragePoolService
         if (!SafePathRegex.IsMatch(mountPoint)) return (false, "Invalid mount point.");
         var poolName = Path.GetFileName(mountPoint.TrimEnd('/'));
 
-        if (_session.IsDemoMode)
-        {
-            DemoMergerPools.RemoveAll(p => p.MountPoint.Equals(mountPoint, StringComparison.OrdinalIgnoreCase));
-            return (true, $"Removed MergerFS pool {mountPoint} (Demo). Underlying drive data is untouched.");
-        }
-
         if (!_ssh.IsConnected) return (false, "Connect the SSH Bridge first.");
 
         var marker = $"HEXCASA-MERGERFS-{Regex.Replace(poolName, @"[^a-zA-Z0-9_-]", "")}";
@@ -344,31 +251,6 @@ public class StoragePoolService
             return (false, $"{layout.ToUpperInvariant()} requires at least {minRequired} drive(s).");
 
         var mountPoint = $"/mnt/{poolName}";
-        if (_session.IsDemoMode)
-        {
-            DemoZfsPools.RemoveAll(p => p.Name.Equals(poolName, StringComparison.OrdinalIgnoreCase));
-            var usableCount = layout switch
-            {
-                "mirror" => 1,
-                "raidz" => Math.Max(1, cleanDevs.Count - 1),
-                "raidz2" => Math.Max(1, cleanDevs.Count - 2),
-                _ => cleanDevs.Count
-            };
-            var sz = (ulong)usableCount * 16UL * 1024 * 1024 * 1024 * 1024;
-            DemoZfsPools.Add(new ZfsPoolInfo
-            {
-                Name = poolName,
-                Health = "ONLINE",
-                SizeBytes = sz,
-                AllocBytes = 1024UL * 1024 * 16,
-                FreeBytes = sz,
-                CapacityPercent = 0.1,
-                MountPoint = mountPoint
-            });
-            _session.AddNotification("ZFS Pool Created", $"Created ZFS {layout} pool '{poolName}' at {mountPoint} (Demo).", "success");
-            return (true, $"Created ZFS {layout} pool '{poolName}' mounted at {mountPoint} (Demo).");
-        }
-
         if (!_ssh.IsConnected) return (false, "Connect the SSH Bridge first.");
 
         // Resolve stable /dev/disk/by-id paths so ZFS never loses drives if /dev/sdX letters shift
@@ -399,10 +281,6 @@ public class StoragePoolService
     public async Task<string> GetZfsPoolStatusAsync(string poolName)
     {
         if (!SafeNameRegex.IsMatch(poolName)) return "Invalid pool name.";
-        if (_session.IsDemoMode)
-        {
-            return $"  pool: {poolName}\n state: ONLINE\n  scan: scrub repaired 0B in 00:42:18 with 0 errors\nconfig:\n\n\tNAME        STATE     READ WRITE CKSUM\n\t{poolName}       ONLINE       0     0     0\n\t  mirror-0  ONLINE       0     0     0\n\t    sda     ONLINE       0     0     0\n\t    sdb     ONLINE       0     0     0\n\nerrors: No known data errors";
-        }
         if (!_ssh.IsConnected) return "Connect the SSH Bridge first.";
         var (_, stdout, stderr) = await _ssh.RunSudoCommandAsync($"zpool status '{poolName}'");
         return string.IsNullOrWhiteSpace(stdout) ? stderr : stdout;
@@ -411,7 +289,6 @@ public class StoragePoolService
     public async Task<(bool Ok, string Message)> ScrubZfsPoolAsync(string poolName)
     {
         if (!SafeNameRegex.IsMatch(poolName)) return (false, "Invalid pool name.");
-        if (_session.IsDemoMode) return (true, $"Started ZFS scrub on '{poolName}' (Demo).");
         if (!_ssh.IsConnected) return (false, "Connect the SSH Bridge first.");
         var (ok, _, err) = await _ssh.RunSudoCommandAsync($"zpool scrub '{poolName}'");
         return ok ? (true, $"Started ZFS scrub on '{poolName}'.") : (false, $"Scrub failed: {err}");
@@ -420,16 +297,6 @@ public class StoragePoolService
     public async Task<(bool Ok, string Message)> ExportZfsPoolAsync(string poolName)
     {
         if (!SafeNameRegex.IsMatch(poolName)) return (false, "Invalid pool name.");
-        if (_session.IsDemoMode)
-        {
-            var removed = DemoZfsPools.FirstOrDefault(p => p.Name.Equals(poolName, StringComparison.OrdinalIgnoreCase));
-            if (removed is not null)
-            {
-                DemoZfsPools.Remove(removed);
-                DemoImportZfs.Add(new ImportableZfsPool { PoolName = poolName, PoolId = "999999", State = "ONLINE", RawStatus = $"Exported pool {poolName}" });
-            }
-            return (true, $"Safely exported ZFS pool '{poolName}' (Demo). Drives can now be moved to another machine.");
-        }
         if (!_ssh.IsConnected) return (false, "Connect the SSH Bridge first.");
         var (ok, _, err) = await _ssh.RunSudoCommandAsync($"zpool export '{poolName}'");
         return ok ? (true, $"Safely exported ZFS pool '{poolName}'. You can now safely disconnect the drives.") : (false, $"Export failed: {err}");
@@ -443,13 +310,6 @@ public class StoragePoolService
         mountPoint = mountPoint.Trim().TrimEnd('/');
         if (!SafePathRegex.IsMatch(mountPoint)) return (false, "Invalid mount point path.");
         if (!SafeDevRegex.IsMatch(part.DevicePath)) return (false, "Invalid device path.");
-
-        if (_session.IsDemoMode)
-        {
-            DemoImportPartitions.RemoveAll(p => p.DevicePath.Equals(part.DevicePath, StringComparison.OrdinalIgnoreCase));
-            _session.AddNotification("Disk Imported", $"Imported {part.DevicePath} ({part.FsType}) at {mountPoint} without wiping (Demo).", "success");
-            return (true, $"Imported {part.DevicePath} at {mountPoint} with existing data intact (Demo).");
-        }
 
         if (!_ssh.IsConnected) return (false, "Connect the SSH Bridge first.");
 
@@ -478,24 +338,6 @@ public class StoragePoolService
     public async Task<(bool Ok, string Message)> ImportZfsPoolAsync(string poolName, string? mountRoot = null)
     {
         if (!SafeNameRegex.IsMatch(poolName)) return (false, "Invalid ZFS pool name.");
-
-        if (_session.IsDemoMode)
-        {
-            DemoImportZfs.RemoveAll(p => p.PoolName.Equals(poolName, StringComparison.OrdinalIgnoreCase));
-            var mp = string.IsNullOrWhiteSpace(mountRoot) ? $"/mnt/{poolName}" : mountRoot.Trim();
-            DemoZfsPools.Add(new ZfsPoolInfo
-            {
-                Name = poolName,
-                Health = "ONLINE",
-                SizeBytes = 16UL * 1024 * 1024 * 1024 * 1024,
-                AllocBytes = 6_400UL * 1024 * 1024 * 1024,
-                FreeBytes = 9_984UL * 1024 * 1024 * 1024,
-                CapacityPercent = 39.1,
-                MountPoint = mp
-            });
-            _session.AddNotification("ZFS Pool Imported", $"Imported foreign ZFS pool '{poolName}' at {mp} (Demo).", "success");
-            return (true, $"Imported ZFS pool '{poolName}' at {mp} without data loss (Demo).");
-        }
 
         if (!_ssh.IsConnected) return (false, "Connect the SSH Bridge first.");
 
@@ -529,12 +371,6 @@ public class StoragePoolService
         if (cleanLabel.Length > 16) cleanLabel = cleanLabel[..16];
 
         var mountPoint = $"/mnt/{cleanLabel}";
-
-        if (_session.IsDemoMode)
-        {
-            _session.AddNotification("Disk Formatted", $"Formatted {devicePath} as {cleanFs} ({cleanLabel}) and mounted at {mountPoint} (Demo).", "success");
-            return (true, $"Formatted {devicePath} as {cleanFs} ({cleanLabel})" + (mountAndPersist ? $" and mounted at {mountPoint} (Demo)." : " (Demo)."));
-        }
 
         if (!_ssh.IsConnected) return (false, "Connect the SSH Bridge first.");
 
@@ -589,13 +425,6 @@ public class StoragePoolService
         if (list.Count == 0) return (false, "No items selected to compress.");
         var cleanName = Regex.Replace(archiveName.Trim(), @"[^a-zA-Z0-9._-]", "_");
         if (!cleanName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) cleanName += ".zip";
-        var targetZip = $"{baseDir.TrimEnd('/')}/{cleanName}";
-
-        if (_session.IsDemoMode)
-        {
-            DemoDataProvider.CreateDemoFile(targetZip, $"Demo ZIP archive containing {list.Count} item(s)", 4096);
-            return (true, $"Created {cleanName} (Demo).");
-        }
 
         if (!_ssh.IsConnected) return (false, "Connect the SSH Bridge (Storage → Enable Drive Control) to compress archives on the host.");
 
@@ -615,13 +444,6 @@ public class StoragePoolService
             return (false, "Invalid archive or destination path.");
 
         var fileName = Path.GetFileName(archivePath);
-        if (_session.IsDemoMode)
-        {
-            var folderName = Path.GetFileNameWithoutExtension(fileName);
-            DemoDataProvider.CreateDemoFolder($"{destDir.TrimEnd('/')}/{folderName}");
-            return (true, $"Extracted {fileName} into {destDir} (Demo).");
-        }
-
         if (!_ssh.IsConnected) return (false, "Connect the SSH Bridge (Storage → Enable Drive Control) to extract archives on the host.");
 
         var safeArc = archivePath.Replace("'", "'\\''");
