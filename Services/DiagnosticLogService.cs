@@ -28,9 +28,25 @@ public class DiagnosticLogEntry
 /// </summary>
 public class DiagnosticLogService
 {
-    private static readonly Regex SecretRegex = new(
-        @"(password|passwd|token|authorization|secret|bearer)\s*[:=]\s*[^\s,;""']+",
+    private static readonly Regex JsonSecretRegex = new(
+        @"""(password|passwd|token|access_token|refresh_token|authorization|secret|api[_-]?key)""\s*:\s*""[^""]*""",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex BearerRegex = new(
+        @"\bBearer\s+[A-Za-z0-9\-._~+/]+=*",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex SecretRegex = new(
+        @"(password|passwd|token|access_token|refresh_token|authorization|secret|api[_-]?key|bearer)\s*[:=]\s*[^\s,;""']+",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    internal static string RedactSecrets(string input)
+    {
+        var s = JsonSecretRegex.Replace(input, "\"$1\":\"[REDACTED]\"");
+        s = BearerRegex.Replace(s, "Bearer [REDACTED]");
+        s = SecretRegex.Replace(s, "$1=[REDACTED]");
+        return s;
+    }
 
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
 
@@ -101,7 +117,7 @@ public class DiagnosticLogService
             var normLevel = level.ToUpperInvariant();
             if (!ShouldRecord(normLevel, _config.Level)) return;
 
-            var sanitized = SecretRegex.Replace(message.Trim(), "$1=[REDACTED]");
+            var sanitized = RedactSecrets(message.Trim());
             var entry = new DiagnosticLogEntry
             {
                 TimestampUtc = DateTime.UtcNow,

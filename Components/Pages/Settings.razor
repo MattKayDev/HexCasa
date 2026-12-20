@@ -10,6 +10,7 @@
 @inject AlertDispatcherService AlertDispatcher
 @inject HealthAlertEvaluator AlertEvaluator
 @inject DiagnosticLogService DiagLog
+@inject LogDownloadTokenStore LogDownloadTokens
 @inject NavigationManager Nav
 
 @if (!Session.Permissions.IsAdmin)
@@ -812,7 +813,7 @@
                 <strong>Reporting a bug on GitHub?</strong> Please download and attach your diagnostic log file when opening an issue so we can quickly see what was clicked and which warnings or errors occurred. <em>(Passwords and tokens are automatically redacted.)</em>
             </div>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                <a class="btn btn-sm btn-primary" href="/api/logs/download" download>↓ Download Logs (.log)</a>
+                <button type="button" class="btn btn-sm btn-primary" @onclick="DownloadDiagLogs">↓ Download Logs (.log)</button>
                 <a class="btn btn-sm" href="https://github.com/MattKayDev/HexCasa/issues/new/choose" target="_blank" rel="noopener noreferrer">Open GitHub Issue ↗</a>
             </div>
         </div>
@@ -862,7 +863,7 @@
 
                 <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
                     <button class="btn btn-primary" @onclick="SaveDiagConfig">Save Logging Settings</button>
-                    <a class="btn" href="/api/logs/download" download>↓ Download Logs</a>
+                    <button type="button" class="btn" @onclick="DownloadDiagLogs">↓ Download Logs</button>
                     <button class="btn btn-danger" @onclick="ClearDiagLogs">Clear Stored Logs</button>
                 </div>
             </div>
@@ -1640,6 +1641,13 @@
     private int _diagLimit = 25;
     private int _diagAutoRefreshSec = 5;
     private CancellationTokenSource? _diagRefreshCts;
+
+    private void DownloadDiagLogs()
+    {
+        if (!Session.IsAdmin) return;
+        var token = LogDownloadTokens.Issue(Session);
+        Nav.NavigateTo($"/api/logs/download/{token}", forceLoad: true);
+    }
 
     private void ReloadDiagLogs(bool reloadConfig = false)
     {
