@@ -2,7 +2,7 @@ name: Build HexCasa Mobile (iOS IPA & Android APK)
 
 on:
   push:
-    branches: [ main, feat/mobile-app ]
+    branches: [ main ]
     paths:
       - 'mobile/**'
       - '.github/workflows/mobile-build.yml'
@@ -56,13 +56,18 @@ jobs:
           sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
           xcodebuild -version
 
-      - name: Setup .NET 10
+      - name: Setup .NET 10 (pin 10.0.401 for iOS 26.5 SDK)
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '10.0.401'
+
+      - name: Pin .NET 10 SDK in global.json for CI
+        run: |
+          echo '{"sdk":{"version":"10.0.401","rollForward":"latestPatch"}}' > global.json
+          dotnet --version
 
       - name: Install MAUI iOS workload
-        run: dotnet workload install maui-ios
+        run: dotnet workload install maui-ios --version 10.0.401
 
       - name: Build unsigned iOS arm64 .app bundle
         run: |
