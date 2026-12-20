@@ -220,7 +220,7 @@ public class SshDriveControlService : IDisposable
 
     public async Task<(bool Ok, string Message)> InstallHdparmAsync()
     {
-        var (ok, _, err) = await RunSudoCommandAsync("apt-get update -qq && apt-get install -y -qq hdparm");
+        var (ok, _, err) = await RunSudoScriptAsync("DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq hdparm\n");
         if (ok)
         {
             HdparmInstalled = true;

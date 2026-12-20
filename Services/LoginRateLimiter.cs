@@ -9,6 +9,7 @@ namespace HexCasa.Services;
 public class LoginRateLimiter
 {
     private const int FreeAttempts = 5;
+    private const int MaxBuckets = 4096;
     private static readonly TimeSpan Window = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan MaxLockout = TimeSpan.FromMinutes(15);
 
@@ -50,6 +51,8 @@ public class LoginRateLimiter
     public void RecordFailure(string? clientIp, string? username)
     {
         var now = DateTime.UtcNow;
+        PruneExpired(now);
+
         foreach (var key in GetKeys(clientIp, username))
         {
             var bucket = _buckets.GetOrAdd(key, _ => new Bucket { WindowStartUtc = now });
@@ -82,11 +85,51 @@ public class LoginRateLimiter
         }
     }
 
+    private void PruneExpired(DateTime now)
+    {
+        if (_buckets.Count < 128) return;
+
+        foreach (var kv in _buckets)
+        {
+            bool expired;
+            lock (kv.Value)
+            {
+                expired = kv.Value.LockedUntilUtc <= now && (now - kv.Value.WindowStartUtc) > Window;
+            }
+            if (expired)
+                _buckets.TryRemove(kv.Key, out _);
+        }
+
+        // Hard safety cap against memory exhaustion from high-cardinality sprays
+        if (_buckets.Count > MaxBuckets)
+        {
+            var toDrop = _buckets.Count - MaxBuckets;
+            foreach (var kv in _buckets)
+            {
+                if (toDrop-- <= 0) break;
+                _buckets.TryRemove(kv.Key, out _);
+            }
+        }
+    }
+
     private static IEnumerable<string> GetKeys(string? clientIp, string? username)
     {
-        if (!string.IsNullOrWhiteSpace(clientIp))
-            yield return $"ip:{clientIp.Trim()}";
-        if (!string.IsNullOrWhiteSpace(username))
-            yield return $"user:{username.Trim().ToLowerInvariant()}";
+        var hasIp = !string.IsNullOrWhiteSpace(clientIp);
+        var hasUser = !string.IsNullOrWhiteSpace(username);
+        var normIp = hasIp ? clientIp!.Trim() : string.Empty;
+        var normUser = hasUser ? username!.Trim().ToLowerInvariant() : string.Empty;
+
+        if (hasIp)
+        {
+            // Throttle overall IP and (IP, username) pair so a remote attacker cannot lock out
+            // local LAN logins for a known username like "admin".
+            yield return $"ip:{normIp}";
+            if (hasUser)
+                yield return $"ipuser:{normIp}:{normUser}";
+        }
+        else if (hasUser)
+        {
+            yield return $"user:{normUser}";
+        }
     }
 }

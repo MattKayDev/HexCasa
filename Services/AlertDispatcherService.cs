@@ -30,7 +30,7 @@ public class AlertDispatcherService
     {
         try
         {
-            var client = _httpFactory.CreateClient("OutboundSafe");
+            var client = _httpFactory.CreateClient("OutboundWebhooks");
             var allowPrivate = SsrfGuard.AllowPrivateWebhooks;
             HttpResponseMessage resp;
 

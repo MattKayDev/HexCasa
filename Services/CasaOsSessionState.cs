@@ -10,7 +10,6 @@ public class CasaOsSessionState
 {
     private readonly IJSRuntime _js;
     private readonly HexCasaUserStore _userStore;
-    private readonly LocalSessionTokenStore _localSessions;
     private readonly ServerSessionStore _serverSessions;
     private readonly FileDownloadTokenStore _fileDownloadTokens;
     private readonly LogDownloadTokenStore _logDownloadTokens;
@@ -18,7 +17,6 @@ public class CasaOsSessionState
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly string? _cookieSessionId;
     private bool _hydrated;
-    private string? _localSessionToken;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -38,6 +36,7 @@ public class CasaOsSessionState
     public bool IsHexCasaLocalUser { get; private set; }
     public string? HexCasaUserId { get; private set; }
     public HexCasaPermissions Permissions { get; private set; } = HexCasaPermissions.None();
+    public string? ClientIp { get; }
     public bool IsRemoteConnection { get; private set; }
     public string CasaOsVersion { get; set; } = "0.4.15";
     public bool IsDarkMode { get; private set; } = true;
@@ -48,7 +47,9 @@ public class CasaOsSessionState
     public bool HideTbdFeatures { get; private set; }
     public DashboardLayoutPrefs DashboardPrefs { get; private set; } = DashboardLayoutPrefs.Default();
 
-    public bool IsAuthenticated => !string.IsNullOrWhiteSpace(AccessToken) || IsHexCasaLocalUser;
+    public bool IsAuthenticated =>
+        (!string.IsNullOrWhiteSpace(AccessToken) || IsHexCasaLocalUser) &&
+        (string.IsNullOrWhiteSpace(SessionId) || _serverSessions.TryGet(SessionId, out _));
     public bool IsAdmin => IsAuthenticated && Permissions.IsAdmin;
 
     public List<ActivityNotification> Notifications { get; } = new();
@@ -60,7 +61,6 @@ public class CasaOsSessionState
         IConfiguration config,
         IJSRuntime js,
         HexCasaUserStore userStore,
-        LocalSessionTokenStore localSessions,
         ServerSessionStore serverSessions,
         FileDownloadTokenStore fileDownloadTokens,
         LogDownloadTokenStore logDownloadTokens,
@@ -69,13 +69,16 @@ public class CasaOsSessionState
     {
         _js = js;
         _userStore = userStore;
-        _localSessions = localSessions;
         _serverSessions = serverSessions;
         _fileDownloadTokens = fileDownloadTokens;
         _logDownloadTokens = logDownloadTokens;
         _httpAccessor = httpAccessor;
         _httpClientFactory = httpClientFactory;
         _cookieSessionId = httpAccessor.HttpContext?.User?.FindFirst("hexcasa_sid")?.Value;
+        var remoteIp = httpAccessor.HttpContext?.Connection.RemoteIpAddress;
+        if (remoteIp is not null && remoteIp.IsIPv4MappedToIPv6)
+            remoteIp = remoteIp.MapToIPv4();
+        ClientIp = remoteIp?.ToString();
         IsRemoteConnection = HexCasaUserStore.IsRemoteRequest(httpAccessor.HttpContext);
         var envUrl = Environment.GetEnvironmentVariable("CASAOS_URL");
         var defaultUrl = !string.IsNullOrWhiteSpace(envUrl)
@@ -243,11 +246,6 @@ public class CasaOsSessionState
 
     public async Task SetAuthenticatedAsync(string serverUrl, string username, string accessToken, string refreshToken, long expiresAt)
     {
-        if (!string.IsNullOrWhiteSpace(_localSessionToken))
-        {
-            _localSessions.RevokeToken(_localSessionToken);
-            _localSessionToken = null;
-        }
         if (!string.IsNullOrWhiteSpace(SessionId))
             _serverSessions.RevokeSession(SessionId);
 
@@ -281,11 +279,6 @@ public class CasaOsSessionState
 
     public async Task SetHexCasaUserAuthenticatedAsync(string serverUrl, HexCasaUser user)
     {
-        if (!string.IsNullOrWhiteSpace(_localSessionToken))
-        {
-            _localSessions.RevokeToken(_localSessionToken);
-            _localSessionToken = null;
-        }
         if (!string.IsNullOrWhiteSpace(SessionId))
             _serverSessions.RevokeSession(SessionId);
 
@@ -336,13 +329,7 @@ public class CasaOsSessionState
         PendingCookieTicket = null;
         if (!string.IsNullOrWhiteSpace(HexCasaUserId))
         {
-            _localSessions.RevokeUser(HexCasaUserId);
             _serverSessions.RevokeLocalUser(HexCasaUserId);
-        }
-        if (!string.IsNullOrWhiteSpace(_localSessionToken))
-        {
-            _localSessions.RevokeToken(_localSessionToken);
-            _localSessionToken = null;
         }
 
         AccessToken = string.Empty;

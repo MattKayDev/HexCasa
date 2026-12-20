@@ -22,10 +22,11 @@ builder.Services.AddHttpClient("CasaOsFiles", client =>
 builder.Services.AddHttpClient("OutboundSafe", client =>
 {
     client.Timeout = TimeSpan.FromSeconds(10);
-}).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+}).ConfigurePrimaryHttpMessageHandler(() => SsrfGuard.CreateSafeHandler(allowPrivate: false));
+builder.Services.AddHttpClient("OutboundWebhooks", client =>
 {
-    AllowAutoRedirect = false
-});
+    client.Timeout = TimeSpan.FromSeconds(10);
+}).ConfigurePrimaryHttpMessageHandler(() => SsrfGuard.CreateSafeHandler(allowPrivate: SsrfGuard.AllowPrivateWebhooks));
 
 builder.Services.AddHttpContextAccessor();
 
@@ -56,7 +57,6 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
 builder.Services.AddAuthorization();
 builder.Services.AddSingleton<AppVersionService>();
 builder.Services.AddSingleton<RemoteAccessService>();
-builder.Services.AddSingleton<LocalSessionTokenStore>();
 builder.Services.AddSingleton<ServerSessionStore>();
 builder.Services.AddSingleton<LoginRateLimiter>();
 builder.Services.AddSingleton<HexCasaUserStore>();
@@ -260,6 +260,14 @@ app.MapGet("/api/files/download/{token}", async (
     // Never trust upstream CasaOS Content-Type; only allow a strict safe MIME allowlist for inline previews.
     // Active content (.svg, .html, .htm, .xml, etc.) is always forced to attachment + application/octet-stream.
     var safeInlineMime = GetSafeInlineMimeType(fileName);
+
+    // Chromium's built-in PDF viewer refuses to render under a `sandbox` CSP directive;
+    // relax only to `default-src 'none'; frame-ancestors 'self'` for inline PDFs.
+    if (inline == true && safeInlineMime == "application/pdf")
+    {
+        ctx.Response.Headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'self'";
+        ctx.Response.Headers["X-Frame-Options"] = "SAMEORIGIN";
+    }
 
     ctx.Response.RegisterForDispose(resp);
     var stream = await resp.Content.ReadAsStreamAsync(ctx.RequestAborted);

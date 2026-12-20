@@ -9,7 +9,6 @@ public class HexCasaUserStore
 {
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
     private readonly string _usersPath;
-    private readonly LocalSessionTokenStore _sessionTokens;
     private readonly ServerSessionStore _serverSessions;
     private readonly object _lock = new();
     private List<HexCasaUser> _users;
@@ -26,10 +25,8 @@ public class HexCasaUserStore
 
     public HexCasaUserStore(
         IWebHostEnvironment env,
-        LocalSessionTokenStore sessionTokens,
         ServerSessionStore serverSessions)
     {
-        _sessionTokens = sessionTokens;
         _serverSessions = serverSessions;
         var dataDir = Path.Combine(env.ContentRootPath, "data");
         Directory.CreateDirectory(dataDir);
@@ -149,7 +146,6 @@ public class HexCasaUserStore
 
         if (shouldRevokeSessions)
         {
-            _sessionTokens.RevokeUser(id);
             _serverSessions.RevokeLocalUser(id);
         }
 
@@ -166,7 +162,6 @@ public class HexCasaUserStore
             if (removed == 0) return (false, "User not found.");
             SaveUnsafe();
         }
-        _sessionTokens.RevokeUser(id);
         _serverSessions.RevokeLocalUser(id);
         OnChange?.Invoke();
         return (true, "User deleted.");
@@ -177,11 +172,11 @@ public class HexCasaUserStore
         var user = GetByUsername(username);
         if (user is null) return (false, null, null); // Not a HexCasa-local user; caller can try CasaOS login
 
-        if (!user.IsEnabled)
-            return (false, null, "This HexCasa account is disabled.");
-
         if (!VerifyPassword(password, user.PasswordHash, user.PasswordSalt))
             return (false, null, "Invalid username or password.");
+
+        if (!user.IsEnabled)
+            return (false, null, "This HexCasa account is disabled.");
 
         if (isRemoteRequest && !user.Permissions.IsAdmin && !user.Permissions.CanAccessRemote)
             return (false, null, "Remote access is not permitted for this account. Sign in from the local network or ask an admin to enable Remote Access.");

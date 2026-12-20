@@ -177,8 +177,8 @@ public class StoragePoolService
 
         if (!_ssh.IsConnected) return (false, "Connect the SSH Bridge first.");
 
-        var (ok, _, err) = await _ssh.RunSudoCommandAsync(
-            $"DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq {packageName}");
+        var (ok, _, err) = await _ssh.RunSudoScriptAsync(
+            $"DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq {packageName}\n");
         return ok
             ? (true, $"Installed {packageName} on host.")
             : (false, $"Failed to install {packageName}: {err}");
@@ -213,15 +213,17 @@ public class StoragePoolService
         var branchesSpec = string.Join(":", cleanSources);
         var opts = $"defaults,allow_other,use_ino,category.create={validPolicy},minfreespace=4G,fsname=hexcasa-{poolName}";
 
-        var (okMount, _, errMount) = await _ssh.RunSudoCommandAsync(
-            $"mkdir -p '{mountPoint}' && mergerfs -o '{opts}' '{branchesSpec}' '{mountPoint}'");
+        var (okMount, _, errMount) = await _ssh.RunSudoScriptAsync(
+            $"mkdir -p {ShellQuote(mountPoint)} && mergerfs -o {ShellQuote(opts)} {ShellQuote(branchesSpec)} {ShellQuote(mountPoint)}\n");
         if (!okMount)
             return (false, $"MergerFS mount failed: {errMount}");
 
         if (persistInFstab)
         {
             var marker = $"HEXCASA-MERGERFS-{poolName}";
-            var fstabLine = $"{branchesSpec} {mountPoint} fuse.mergerfs {opts},nofail 0 0";
+            var fstabBranches = branchesSpec.Replace(" ", "\\040");
+            var fstabMountPoint = mountPoint.Replace(" ", "\\040");
+            var fstabLine = $"{fstabBranches} {fstabMountPoint} fuse.mergerfs {opts},nofail 0 0";
             var block = $"# {marker}-START\n{fstabLine}\n# {marker}-END\n";
             var b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(block));
             var fstabScript =
@@ -356,7 +358,7 @@ public class StoragePoolService
         if (!AllowedFsTypes.Contains(fsType))
             return (false, $"Unsupported filesystem type '{fsType}'.");
 
-        var (okMount, _, errMount) = await _ssh.RunSudoCommandAsync($"mkdir -p {ShellQuote(mountPoint)} && mount {ShellQuote(part.DevicePath)} {ShellQuote(mountPoint)}");
+        var (okMount, _, errMount) = await _ssh.RunSudoScriptAsync($"mkdir -p {ShellQuote(mountPoint)} && mount {ShellQuote(part.DevicePath)} {ShellQuote(mountPoint)}\n");
         if (!okMount)
             return (false, $"Could not mount {part.DevicePath}: {errMount}");
 
@@ -448,7 +450,7 @@ public class StoragePoolService
 
         var (_, uuidOut, _) = await _ssh.RunSudoCommandAsync($"blkid -s UUID -o value {ShellQuote(partPath)} 2>/dev/null || true");
         var uuid = uuidOut.Trim();
-        var (okMnt, _, errMnt) = await _ssh.RunSudoCommandAsync($"mkdir -p {ShellQuote(mountPoint)} && mount {ShellQuote(partPath)} {ShellQuote(mountPoint)}");
+        var (okMnt, _, errMnt) = await _ssh.RunSudoScriptAsync($"mkdir -p {ShellQuote(mountPoint)} && mount {ShellQuote(partPath)} {ShellQuote(mountPoint)}\n");
         if (!okMnt)
             return (true, $"Formatted {partPath} as {cleanFs}, but mount failed: {errMnt}");
 

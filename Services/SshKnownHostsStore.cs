@@ -95,8 +95,9 @@ public class SshKnownHostsStore
         }
     }
 
-    public bool ResetHost(string host, int port)
+    public bool ResetHost(CasaOsSessionState session, string host, int port)
     {
+        SessionGuard.RequireAdmin(session, "reset pinned SSH host keys");
         var hostId = MakeHostId(host, port);
         lock (_lock)
         {
@@ -109,8 +110,9 @@ public class SshKnownHostsStore
         }
     }
 
-    public Dictionary<string, KnownSshHostEntry> GetAll()
+    public Dictionary<string, KnownSshHostEntry> GetAll(CasaOsSessionState session)
     {
+        SessionGuard.RequireAdmin(session, "view pinned SSH host keys");
         lock (_lock)
         {
             return _hosts.ToDictionary(

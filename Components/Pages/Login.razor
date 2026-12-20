@@ -3,7 +3,6 @@
 @inject ISystemBackend Api
 @inject HexCasaUserStore UserStore
 @inject LoginRateLimiter RateLimiter
-@inject IHttpContextAccessor HttpAccessor
 @inject NavigationManager Nav
 
 <div class="login-backdrop">
@@ -129,7 +128,7 @@
 
         _submitting = true;
         var uname = _form.Username.Trim();
-        var clientIp = HttpAccessor.HttpContext?.Connection.RemoteIpAddress?.ToString();
+        var clientIp = Session.ClientIp;
         var (allowed, retryAfter) = RateLimiter.CheckAllowed(clientIp, uname);
         if (!allowed)
         {

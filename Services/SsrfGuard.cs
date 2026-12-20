@@ -75,6 +75,50 @@ public static class SsrfGuard
         }
     }
 
+    public static SocketsHttpHandler CreateSafeHandler(bool allowPrivate = false) => new()
+    {
+        AllowAutoRedirect = false,
+        ConnectCallback = async (context, cancellationToken) =>
+        {
+            var host = context.DnsEndPoint.Host;
+            IPAddress[] addresses = IPAddress.TryParse(host, out var parsed)
+                ? [parsed]
+                : await Dns.GetHostAddressesAsync(host, cancellationToken);
+
+            if (addresses.Length == 0)
+                throw new HttpRequestException($"Could not resolve host '{host}'.");
+
+            var allowed = new List<IPAddress>(addresses.Length);
+            foreach (var addr in addresses)
+            {
+                if (IsBlockedAddress(addr, allowPrivate))
+                    throw new HttpRequestException($"Target host '{host}' resolved to a blocked address.");
+                allowed.Add(addr);
+            }
+
+            Exception? lastEx = null;
+            foreach (var addr in allowed)
+            {
+                var socket = new Socket(addr.AddressFamily, SocketType.Stream, ProtocolType.Tcp)
+                {
+                    NoDelay = true
+                };
+                try
+                {
+                    await socket.ConnectAsync(addr, context.DnsEndPoint.Port, cancellationToken);
+                    return new NetworkStream(socket, ownsSocket: true);
+                }
+                catch (Exception ex)
+                {
+                    socket.Dispose();
+                    lastEx = ex;
+                }
+            }
+
+            throw new HttpRequestException($"Failed to connect to '{host}'.", lastEx);
+        }
+    };
+
     public static bool IsBlockedAddress(IPAddress address, bool allowPrivate = false)
     {
         if (address.IsIPv4MappedToIPv6)
