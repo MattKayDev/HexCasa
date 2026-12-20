@@ -49,16 +49,32 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Select newest valid Xcode
+      - name: Select newest working Xcode (with verified actool)
         run: |
+          echo "Available Xcodes:"
+          ls -d /Applications/Xcode*.app
+          SELECTED=""
           for x in $(ls -d /Applications/Xcode*.app | sort -Vr); do
-            if [ -d "$x/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk" ] && [ -d "$x/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk" ]; then
-              echo "Selecting valid Xcode: $x"
-              sudo xcode-select -s "$x/Contents/Developer"
+            DEV_DIR="$x/Contents/Developer"
+            echo "Testing $x ..."
+            sudo xcode-select -s "$DEV_DIR"
+            sudo xcodebuild -runFirstLaunch || true
+            if DEVELOPER_DIR="$DEV_DIR" xcrun --sdk macosx --find actool >/dev/null 2>&1 && \
+               DEVELOPER_DIR="$DEV_DIR" xcrun --sdk iphoneos --find actool >/dev/null 2>&1; then
+              SELECTED="$DEV_DIR"
+              echo "Selected working Xcode: $x"
               break
+            else
+              echo "Skipping $x (actool / SDK check failed)"
             fi
           done
+          if [ -z "$SELECTED" ]; then
+            echo "No working Xcode found!"
+            exit 1
+          fi
+          echo "DEVELOPER_DIR=$SELECTED" >> "$GITHUB_ENV"
           xcodebuild -version
+          xcrun --find actool
 
       - name: Setup .NET 10 (pin 10.0.401 for iOS 26.5 SDK)
         uses: actions/setup-dotnet@v4
