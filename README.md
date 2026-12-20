@@ -105,7 +105,7 @@ An experimental native companion app lives under [`mobile/HexCasa.Mobile/`](mobi
 > [!NOTE]
 > The mobile app is currently kept inside this repository for convenience while in early prototype development, and **will eventually move into its own dedicated repository** (`hexcasa-mobile`).
 >
-> GitHub Actions builds an Android `.apk` and an **unsigned iOS `.ipa`** (`HexCasa-Mobile-unsigned.ipa`). Installing the unsigned iOS `.ipa` on an iPhone requires **SideStore** or **AltStore** (or signing locally with Xcode).
+> GitHub Actions automatically builds the Android `.apk` artifact. iOS builds can be compiled and deployed locally via Xcode on macOS (see [`mobile/HexCasa.Mobile/README.md`](mobile/HexCasa.Mobile/README.md)).
 
 ---
 

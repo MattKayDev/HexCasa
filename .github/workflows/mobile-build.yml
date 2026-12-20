@@ -1,4 +1,4 @@
-name: Build HexCasa Mobile (iOS IPA & Android APK)
+name: Build HexCasa Mobile (Android APK)
 
 on:
   push:
@@ -41,78 +41,4 @@ jobs:
         with:
           name: HexCasa-Mobile-Android-APK
           path: artifacts/android/*.apk
-          if-no-files-found: error
-
-  build-ios-ipa:
-    name: Build iOS Unsigned (.ipa for SideStore / AltStore)
-    runs-on: macos-26
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Select newest working Xcode (with verified actool)
-        run: |
-          echo "Available Xcodes:"
-          ls -d /Applications/Xcode*.app
-          SELECTED=""
-          for x in $(ls -d /Applications/Xcode*.app | sort -Vr); do
-            DEV_DIR="$x/Contents/Developer"
-            echo "Testing $x ..."
-            sudo xcode-select -s "$DEV_DIR"
-            sudo xcodebuild -runFirstLaunch || true
-            if DEVELOPER_DIR="$DEV_DIR" xcrun --sdk macosx --find actool >/dev/null 2>&1 && \
-               DEVELOPER_DIR="$DEV_DIR" xcrun --sdk iphoneos --find actool >/dev/null 2>&1; then
-              SELECTED="$DEV_DIR"
-              echo "Selected working Xcode: $x"
-              break
-            else
-              echo "Skipping $x (actool / SDK check failed)"
-            fi
-          done
-          if [ -z "$SELECTED" ]; then
-            echo "No working Xcode found!"
-            exit 1
-          fi
-          echo "DEVELOPER_DIR=$SELECTED" >> "$GITHUB_ENV"
-          xcodebuild -version
-          xcrun --find actool
-
-      - name: Setup .NET 10 (pin 10.0.401 for iOS 26.5 SDK)
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.0.401'
-
-      - name: Pin .NET 10 SDK in global.json for CI
-        run: |
-          echo '{"sdk":{"version":"10.0.401","rollForward":"latestPatch"}}' > global.json
-          dotnet --version
-
-      - name: Install MAUI iOS workload
-        run: dotnet workload install maui-ios --version 10.0.401
-
-      - name: Build unsigned iOS arm64 .app bundle
-        run: |
-          dotnet build mobile/HexCasa.Mobile/HexCasa.Mobile.csproj \
-            -p:TargetFrameworks=net10.0-ios \
-            -f net10.0-ios \
-            -c Release \
-            -r ios-arm64 \
-            -p:EnableCodeSigning=false \
-            -p:CodesignKey="" \
-            -p:ValidateXcodeVersion=false
-
-      - name: Package Payload into unsigned .ipa
-        run: |
-          APP_BUNDLE=$(find mobile/HexCasa.Mobile/bin/Release/net10.0-ios/ios-arm64 -maxdepth 2 -name "*.app" -type d | head -n 1)
-          echo "Found app bundle: $APP_BUNDLE"
-          mkdir -p artifacts/ios/Payload
-          cp -R "$APP_BUNDLE" artifacts/ios/Payload/
-          cd artifacts/ios
-          zip -r -q HexCasa-Mobile-unsigned.ipa Payload
-          ls -lh HexCasa-Mobile-unsigned.ipa
-
-      - name: Upload iOS Unsigned IPA artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: HexCasa-Mobile-iOS-Unsigned-IPA
-          path: artifacts/ios/HexCasa-Mobile-unsigned.ipa
           if-no-files-found: error
