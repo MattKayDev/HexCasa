@@ -317,7 +317,7 @@
                     <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
                         <h2 class="hex-card-title">HexCasa Version &amp; Updates</h2>
                         <span class="badge badge-purple mono">v@(AppVersion.ShortVersion)</span>
-                        @if (AppVersion.SelfUpdateTriggered)
+                        @if (IsSelfUpdateLocked)
                         {
                             <span class="badge badge-green">Update Triggered — Awaiting Restart</span>
                         }
@@ -339,12 +339,12 @@
                     <button class="btn" disabled="@_checkingSelfUpdate" @onclick="CheckSelfUpdateAsync">
                         @(_checkingSelfUpdate ? "Checking..." : "Check GitHub Release")
                     </button>
-                    @if (_selfUpdateCheck?.UpdateAvailable == true || AppVersion.SelfUpdateTriggered)
+                    @if (_selfUpdateCheck?.UpdateAvailable == true || IsSelfUpdateLocked)
                     {
                         <button class="btn btn-primary"
-                                disabled="@(_pullingSelfUpdate || AppVersion.SelfUpdateTriggered)"
+                                disabled="@(_pullingSelfUpdate || IsSelfUpdateLocked)"
                                 @onclick="PullLatestHexCasaAsync">
-                            @(AppVersion.SelfUpdateTriggered
+                            @(IsSelfUpdateLocked
                                 ? "Update Triggered (Restarting...)"
                                 : _pullingSelfUpdate
                                     ? "Updating..."
@@ -356,16 +356,16 @@
 
             @if (_selfUpdateCheck is not null)
             {
-                <div style="padding:11px 14px; border-radius:10px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); font-size:12.5px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                <div style="padding:11px 14px; border-radius:10px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); font-size:12.5px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; overflow-wrap:anywhere; word-break:break-word;">
                     <span>@_selfUpdateCheck.Message</span>
                     <a class="btn btn-sm" href="@_selfUpdateCheck.ReleaseUrl" target="_blank" rel="noopener noreferrer">View Release ↗</a>
                 </div>
             }
 
-            @if (AppVersion.SelfUpdateTriggered && !string.IsNullOrWhiteSpace(AppVersion.SelfUpdateStatusMessage))
+            @if (IsSelfUpdateLocked && !string.IsNullOrWhiteSpace(SelfUpdateBannerText))
             {
-                <div style="padding:11px 14px; border-radius:10px; background:var(--accent-dim); border:1px solid var(--border-strong); font-size:12.5px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-                    <span>@AppVersion.SelfUpdateStatusMessage</span>
+                <div style="padding:11px 14px; border-radius:10px; background:var(--accent-dim); border:1px solid var(--border-strong); font-size:12.5px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; overflow-wrap:anywhere; word-break:break-word;">
+                    <span>@SelfUpdateBannerText</span>
                     <button class="btn btn-sm btn-primary" @onclick='() => Nav.NavigateTo(Nav.Uri, forceLoad: true)'>Reload Page</button>
                 </div>
             }
@@ -1312,9 +1312,14 @@
     private HexCasaUpdateCheck? _selfUpdateCheck;
     private bool _checkingSelfUpdate;
     private bool _pullingSelfUpdate;
+    private bool _demoSelfUpdateTriggered;
+    private string? _demoSelfUpdateMessage;
     private bool _showSelfUpdateModal;
     private bool _selfUpdateModalError;
     private string _selfUpdateModalMessage = "";
+
+    private bool IsSelfUpdateLocked => Session.IsDemoMode ? _demoSelfUpdateTriggered : AppVersion.SelfUpdateTriggered;
+    private string? SelfUpdateBannerText => Session.IsDemoMode ? _demoSelfUpdateMessage : AppVersion.SelfUpdateStatusMessage;
 
     // Remote Access state
     private RemoteAccessConfig _remoteCfg = new();
@@ -1605,7 +1610,7 @@
 
     private async Task PullLatestHexCasaAsync()
     {
-        if (_pullingSelfUpdate || AppVersion.SelfUpdateTriggered || _selfUpdateCheck?.UpdateAvailable != true)
+        if (_pullingSelfUpdate || IsSelfUpdateLocked || _selfUpdateCheck?.UpdateAvailable != true)
             return;
 
         _pullingSelfUpdate = true;
@@ -1620,11 +1625,23 @@
 
         if (ok)
         {
-            var successMsg = $"Triggered image pull for '{containerName}' on CasaOS (v{_selfUpdateCheck.LatestVersion}).";
-            AppVersion.MarkSelfUpdateTriggered($"Update triggered for '{containerName}' — waiting for container restart. Reload in ~20–30s.");
-            _selfUpdateModalError = false;
-            _selfUpdateModalMessage = successMsg;
-            DiagLog.LogAction("Settings", successMsg);
+            if (Session.IsDemoMode)
+            {
+                var demoMsg = $"Simulated image pull for '{containerName}' (v{_selfUpdateCheck.LatestVersion}) in Demo Mode. Reloading the page resets Demo Mode.";
+                _demoSelfUpdateTriggered = true;
+                _demoSelfUpdateMessage = "Demo Mode update simulated — reload the page to reset.";
+                _selfUpdateModalError = false;
+                _selfUpdateModalMessage = demoMsg;
+                DiagLog.LogAction("Settings", demoMsg);
+            }
+            else
+            {
+                var successMsg = $"Triggered image pull for '{containerName}' on CasaOS (v{_selfUpdateCheck.LatestVersion}).";
+                AppVersion.MarkSelfUpdateTriggered($"Update triggered for '{containerName}' — waiting for container restart. Reload in ~20–30s.");
+                _selfUpdateModalError = false;
+                _selfUpdateModalMessage = successMsg;
+                DiagLog.LogAction("Settings", successMsg);
+            }
         }
         else
         {

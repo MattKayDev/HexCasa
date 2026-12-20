@@ -52,11 +52,9 @@ public class AppVersionService
 
     private static string FormatShortVersion(string version)
     {
-        var plusIdx = version.IndexOf('+');
-        if (plusIdx > 0 && version.Length > plusIdx + 5)
-        {
-            return version[..(plusIdx + 5)] + "…";
-        }
+        var clean = StripSuffix(version);
+        if (!string.IsNullOrWhiteSpace(clean))
+            return clean;
         return version.Length > 16 ? version[..16] + "…" : version;
     }
 
@@ -100,15 +98,15 @@ public class AppVersionService
                 var latV = NormalizeVersion(latRaw);
                 result.UpdateAvailable = latV > curV;
                 result.Message = result.UpdateAvailable
-                    ? $"New release v{tag} is available (you are running v{CurrentVersion})."
-                    : $"You are up to date (v{CurrentVersion}; latest GitHub release is v{tag}).";
+                    ? $"New release v{tag} is available (you are running v{ShortVersion})."
+                    : $"You are up to date (v{ShortVersion}; latest GitHub release is v{tag}).";
             }
             else
             {
-                result.UpdateAvailable = !string.Equals(CurrentVersion, tag, StringComparison.OrdinalIgnoreCase);
+                result.UpdateAvailable = !string.Equals(ShortVersion, tag, StringComparison.OrdinalIgnoreCase);
                 result.Message = result.UpdateAvailable
-                    ? $"Latest release is v{tag} (running v{CurrentVersion})."
-                    : $"Running latest release v{CurrentVersion}.";
+                    ? $"Latest release is v{tag} (running v{ShortVersion})."
+                    : $"Running latest release v{ShortVersion}.";
             }
         }
         catch (Exception ex)
