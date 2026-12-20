@@ -185,6 +185,7 @@ app.MapGet("/auth/complete/{ticket}", async (
 app.MapGet("/auth/logout", async (
     ServerSessionStore serverSessions,
     FileDownloadTokenStore fileTokens,
+    LogDownloadTokenStore logTokens,
     HttpContext ctx) =>
 {
     ctx.Response.Headers.CacheControl = "no-store";
@@ -192,6 +193,7 @@ app.MapGet("/auth/logout", async (
     if (!string.IsNullOrWhiteSpace(sid))
     {
         fileTokens.RevokeSession(sid);
+        logTokens.RevokeSession(sid);
         serverSessions.RevokeSession(sid);
     }
 
@@ -202,12 +204,17 @@ app.MapGet("/auth/logout", async (
 app.MapGet("/api/logs/download/{token}", (
     string token,
     LogDownloadTokenStore logTokens,
+    ServerSessionStore serverSessions,
     DiagnosticLogService diag,
     AppVersionService ver,
     HttpContext ctx) =>
 {
     ctx.Response.Headers.CacheControl = "no-store";
-    if (!logTokens.TryConsume(token))
+    var activeSessionId = ctx.User?.FindFirst("hexcasa_sid")?.Value;
+    if (string.IsNullOrWhiteSpace(activeSessionId) || !serverSessions.TryGet(activeSessionId, out _))
+        return Results.Unauthorized();
+
+    if (!logTokens.TryConsumeForSession(token, activeSessionId))
         return Results.Unauthorized();
 
     var text = diag.ExportAllLogsText(ver.CurrentVersion);
