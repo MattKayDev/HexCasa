@@ -317,9 +317,17 @@
                     <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
                         <h2 class="hex-card-title">HexCasa Version &amp; Updates</h2>
                         <span class="badge badge-purple mono">v@(AppVersion.ShortVersion)</span>
-                        @if (_selfUpdateCheck?.UpdateAvailable == true)
+                        @if (IsSelfUpdateLocked)
+                        {
+                            <span class="badge badge-green">Update Triggered — Awaiting Restart</span>
+                        }
+                        else if (_selfUpdateCheck?.UpdateAvailable == true)
                         {
                             <span class="badge badge-amber">v@_selfUpdateCheck.LatestVersion Available</span>
+                        }
+                        else if (_selfUpdateCheck?.Checked == true && !string.IsNullOrWhiteSpace(_selfUpdateCheck.LatestVersion))
+                        {
+                            <span class="badge badge-green">Up to Date</span>
                         }
                     </div>
                     <p class="hex-card-subtitle">Check GitHub Releases or pull the newest <span class="mono">ghcr.io/mattkaydev/hexcasa:latest</span> image onto CasaOS</p>
@@ -331,31 +339,37 @@
                     <button class="btn" disabled="@_checkingSelfUpdate" @onclick="CheckSelfUpdateAsync">
                         @(_checkingSelfUpdate ? "Checking..." : "Check GitHub Release")
                     </button>
-                    <button class="btn btn-primary" disabled="@_pullingSelfUpdate" @onclick="PullLatestHexCasaAsync">
-                        @(_pullingSelfUpdate ? "Updating..." : "Update HexCasa Container")
-                    </button>
+                    @if (_selfUpdateCheck?.UpdateAvailable == true || IsSelfUpdateLocked)
+                    {
+                        <button class="btn btn-primary"
+                                disabled="@(_pullingSelfUpdate || IsSelfUpdateLocked)"
+                                @onclick="PullLatestHexCasaAsync">
+                            @(IsSelfUpdateLocked
+                                ? "Update Triggered (Restarting...)"
+                                : _pullingSelfUpdate
+                                    ? "Updating..."
+                                    : $"Update to v{_selfUpdateCheck?.LatestVersion}")
+                        </button>
+                    }
                 </div>
             </div>
 
             @if (_selfUpdateCheck is not null)
             {
-                <div style="padding:11px 14px; border-radius:10px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); font-size:12.5px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                <div style="padding:11px 14px; border-radius:10px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); font-size:12.5px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; overflow-wrap:anywhere; word-break:break-word;">
                     <span>@_selfUpdateCheck.Message</span>
                     <a class="btn btn-sm" href="@_selfUpdateCheck.ReleaseUrl" target="_blank" rel="noopener noreferrer">View Release ↗</a>
                 </div>
             }
-        </div>
 
-        @if (!Session.HideTbdFeatures)
-        {
-            <div class="hex-card">
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                    <strong style="font-size:14px;">Alert Channels (Discord / Pushover / ntfy)</strong>
-                    <span class="badge-tbd">TBD</span>
+            @if (IsSelfUpdateLocked && !string.IsNullOrWhiteSpace(SelfUpdateBannerText))
+            {
+                <div style="padding:11px 14px; border-radius:10px; background:var(--accent-dim); border:1px solid var(--border-strong); font-size:12.5px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; overflow-wrap:anywhere; word-break:break-word;">
+                    <span>@SelfUpdateBannerText</span>
+                    <button class="btn btn-sm btn-primary" @onclick='() => Nav.NavigateTo(Nav.Uri, forceLoad: true)'>Reload Page</button>
                 </div>
-                <p style="margin:0; font-size:12.5px; color:var(--text-secondary);">Webhook notifications for disk temperatures, low free space, and container downtime.</p>
-            </div>
-        }
+            }
+        </div>
     }
     else if (_tab == "remote")
     {
@@ -949,6 +963,58 @@
     }
 </div>
 
+@* HexCasa Self-Update Popup Modal *@
+@if (_showSelfUpdateModal)
+{
+    <div class="hex-overlay" @onclick="() => { if (!_pullingSelfUpdate) _showSelfUpdateModal = false; }">
+        <div class="hex-modal" style="max-width:480px; width:92%;" @onclick:stopPropagation="true">
+            <div style="padding:18px 22px; border-bottom:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center;">
+                <strong style="font-size:16px;">
+                    @(_pullingSelfUpdate
+                        ? "Updating HexCasa..."
+                        : _selfUpdateModalError
+                            ? "Update Failed"
+                            : "HexCasa Update Triggered")
+                </strong>
+                @if (!_pullingSelfUpdate)
+                {
+                    <button class="btn btn-sm btn-ghost" @onclick="() => _showSelfUpdateModal = false">Close</button>
+                }
+            </div>
+            <div style="padding:20px 22px; display:flex; flex-direction:column; gap:14px;">
+                @if (_pullingSelfUpdate)
+                {
+                    <p style="margin:0; font-size:13.5px; color:var(--text-secondary); line-height:1.55;">
+                        Requesting CasaOS to pull the latest HexCasa container image and recreate the container. Please wait...
+                    </p>
+                }
+                else if (!_selfUpdateModalError)
+                {
+                    <div style="padding:12px 14px; border-radius:10px; background:rgba(52,211,153,0.12); border:1px solid rgba(52,211,153,0.35); color:var(--green); font-size:13.5px; font-weight:500;">
+                        ✓ @_selfUpdateModalMessage
+                    </div>
+                    <p style="margin:0; font-size:13px; color:var(--text-secondary); line-height:1.55;">
+                        The Update button is now locked until HexCasa restarts on the new version. Wait ~20–30 seconds for CasaOS to finish recreating the container, then click <strong>Reload Page</strong>.
+                    </p>
+                    <div style="display:flex; justify-content:flex-end; gap:8px;">
+                        <button class="btn" @onclick="() => _showSelfUpdateModal = false">Close</button>
+                        <button class="btn btn-primary" @onclick='() => Nav.NavigateTo(Nav.Uri, forceLoad: true)'>Reload Page</button>
+                    </div>
+                }
+                else
+                {
+                    <div style="padding:12px 14px; border-radius:10px; background:var(--red-dim); color:#f87171; font-size:13px; line-height:1.5;">
+                        @_selfUpdateModalMessage
+                    </div>
+                    <div style="display:flex; justify-content:flex-end;">
+                        <button class="btn" @onclick="() => _showSelfUpdateModal = false">Close</button>
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+}
+
 @* Add / Edit Alert Channel Modal *@
 @if (_showAlertChannelModal)
 {
@@ -1246,6 +1312,14 @@
     private HexCasaUpdateCheck? _selfUpdateCheck;
     private bool _checkingSelfUpdate;
     private bool _pullingSelfUpdate;
+    private bool _demoSelfUpdateTriggered;
+    private string? _demoSelfUpdateMessage;
+    private bool _showSelfUpdateModal;
+    private bool _selfUpdateModalError;
+    private string _selfUpdateModalMessage = "";
+
+    private bool IsSelfUpdateLocked => Session.IsDemoMode ? _demoSelfUpdateTriggered : AppVersion.SelfUpdateTriggered;
+    private string? SelfUpdateBannerText => Session.IsDemoMode ? _demoSelfUpdateMessage : AppVersion.SelfUpdateStatusMessage;
 
     // Remote Access state
     private RemoteAccessConfig _remoteCfg = new();
@@ -1297,11 +1371,29 @@
         };
         _users = UserStore.GetAllUsers();
         _alertDoc = AlertStore.GetSnapshot();
+        _selfUpdateCheck = AppVersion.LastUpdateCheck;
         ReloadDiagLogs(reloadConfig: true);
 
         if (Session.IsAuthenticated && Session.Permissions.IsAdmin)
         {
             _gatewayPort = await Api.GetGatewayPortAsync();
+        }
+
+        if (_selfUpdateCheck is null)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var check = await AppVersion.CheckLatestReleaseAsync();
+                    await InvokeAsync(() =>
+                    {
+                        _selfUpdateCheck = check;
+                        StateHasChanged();
+                    });
+                }
+                catch { }
+            });
         }
     }
 
@@ -1518,15 +1610,45 @@
 
     private async Task PullLatestHexCasaAsync()
     {
+        if (_pullingSelfUpdate || IsSelfUpdateLocked || _selfUpdateCheck?.UpdateAvailable != true)
+            return;
+
         _pullingSelfUpdate = true;
+        _selfUpdateModalError = false;
+        _selfUpdateModalMessage = "";
+        _showSelfUpdateModal = true;
         StateHasChanged();
+
         var containerName = string.IsNullOrWhiteSpace(Session.SelfContainerName) ? "hexcasa" : Session.SelfContainerName;
         var (ok, msg) = await Api.UpdateAppImageAsync(containerName);
         _pullingSelfUpdate = false;
-        SetBanner(ok
-            ? $"Triggered image pull for '{containerName}' on CasaOS. Wait ~20 seconds and refresh to load the newest HexCasa build."
-            : $"Could not update '{containerName}' via CasaOS ({msg}). If installed via OS installer, run: docker compose -f /opt/hexcasa/docker-compose.yml pull && docker compose -f /opt/hexcasa/docker-compose.yml up -d",
-            !ok);
+
+        if (ok)
+        {
+            if (Session.IsDemoMode)
+            {
+                var demoMsg = $"Simulated image pull for '{containerName}' (v{_selfUpdateCheck.LatestVersion}) in Demo Mode. Reloading the page resets Demo Mode.";
+                _demoSelfUpdateTriggered = true;
+                _demoSelfUpdateMessage = "Demo Mode update simulated — reload the page to reset.";
+                _selfUpdateModalError = false;
+                _selfUpdateModalMessage = demoMsg;
+                DiagLog.LogAction("Settings", demoMsg);
+            }
+            else
+            {
+                var successMsg = $"Triggered image pull for '{containerName}' on CasaOS (v{_selfUpdateCheck.LatestVersion}).";
+                AppVersion.MarkSelfUpdateTriggered($"Update triggered for '{containerName}' — waiting for container restart. Reload in ~20–30s.");
+                _selfUpdateModalError = false;
+                _selfUpdateModalMessage = successMsg;
+                DiagLog.LogAction("Settings", successMsg);
+            }
+        }
+        else
+        {
+            _selfUpdateModalError = true;
+            _selfUpdateModalMessage = $"Could not update '{containerName}' via CasaOS ({msg}). If installed via OS installer, run: docker compose -f /opt/hexcasa/docker-compose.yml pull && docker compose -f /opt/hexcasa/docker-compose.yml up -d";
+            DiagLog.LogAction("Settings", $"Self-update failed for '{containerName}': {msg}");
+        }
     }
 
     private int _diagLimit = 25;
