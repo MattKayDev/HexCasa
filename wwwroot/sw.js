@@ -1,6 +1,6 @@
 // HexCasa PWA Service Worker (Blazor Interactive Server safe)
 // Never intercepts /_blazor WebSockets or /api/ file streams; provides a clean offline fallback.
-const CACHE_NAME = 'hexcasa-pwa-v1';
+const CACHE_NAME = 'hexcasa-pwa-v2';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
