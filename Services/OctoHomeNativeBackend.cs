@@ -41,13 +41,13 @@ public class OctoHomeNativeBackend : ISystemBackend
         Task.FromResult(Staged("auth:change-password"));
 
     public Task<SystemUtilization> GetUtilizationAsync() =>
-        Task.FromResult(_session.IsDemoMode ? DemoDataProvider.GetUtilization() : new SystemUtilization());
+        Task.FromResult(new SystemUtilization());
 
     public Task<DiskUtilization> GetSystemDiskAsync() =>
-        Task.FromResult(_session.IsDemoMode ? DemoDataProvider.GetUtilization().SysDisk : new DiskUtilization());
+        Task.FromResult(new DiskUtilization());
 
     public Task<HardwareInfo> GetHardwareInfoAsync() =>
-        Task.FromResult(_session.IsDemoMode ? DemoDataProvider.GetHardwareInfo() : new HardwareInfo { Os = "OctoHome OS" });
+        Task.FromResult(new HardwareInfo { Os = "OctoHome OS" });
 
     public Task<string> GetSystemLogsAsync() =>
         Task.FromResult("[OctoHome Native] journalctl log streaming staged for native backend.");
@@ -56,7 +56,7 @@ public class OctoHomeNativeBackend : ISystemBackend
         Task.FromResult(Staged($"power:{action}"));
 
     public Task<List<InstalledApp>> GetInstalledAppsAsync() =>
-        Task.FromResult(_session.IsDemoMode ? DemoDataProvider.GetInstalledApps() : new List<InstalledApp>());
+        Task.FromResult(new List<InstalledApp>());
 
     public Task<(bool Ok, string Message)> SetAppStatusAsync(string appName, string action) =>
         Task.FromResult(Staged($"docker:{action}"));
@@ -68,9 +68,7 @@ public class OctoHomeNativeBackend : ISystemBackend
         Task.FromResult("[OctoHome Native] Docker socket log streaming staged.");
 
     public Task<(bool Ok, string Yaml, string? Error)> GetComposeYamlAsync(string appName) =>
-        Task.FromResult(_session.IsDemoMode
-            ? (true, DemoDataProvider.GetDemoComposeYaml(appName), (string?)null)
-            : (false, "", "OctoHome native compose storage staged."));
+        Task.FromResult<(bool, string, string?)>((false, "", "OctoHome native compose storage staged."));
 
     public Task<(bool Ok, string Message)> SaveComposeYamlAsync(string appName, string yaml, bool dryRun = false, bool checkPortConflict = false) =>
         Task.FromResult(Staged("docker:compose-save"));
@@ -82,10 +80,10 @@ public class OctoHomeNativeBackend : ISystemBackend
         Task.FromResult(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
 
     public Task<List<AppResourceUsage>> GetContainerUsageAsync() =>
-        Task.FromResult(_session.IsDemoMode ? DemoDataProvider.GetDemoContainerUsage() : new List<AppResourceUsage>());
+        Task.FromResult(new List<AppResourceUsage>());
 
     public Task<List<StoreApp>> GetAppStoreAsync() =>
-        Task.FromResult(_session.IsDemoMode ? DemoDataProvider.GetStoreApps() : new List<StoreApp>());
+        Task.FromResult(new List<StoreApp>());
 
     public Task<(bool Ok, string Message)> SyncAppStoresAsync() =>
         Task.FromResult(Staged("appstore:sync"));
@@ -100,19 +98,19 @@ public class OctoHomeNativeBackend : ISystemBackend
         Task.FromResult(Staged("docker:custom-compose"));
 
     public Task<List<AppStoreSource>> GetAppStoreSourcesAsync() =>
-        Task.FromResult(_session.IsDemoMode ? DemoDataProvider.GetDemoAppStores() : new List<AppStoreSource>());
+        Task.FromResult(new List<AppStoreSource>());
 
     public Task<(bool Ok, string Message)> AddAppStoreSourceAsync(string url) =>
         Task.FromResult(Staged("appstore:add-source"));
 
     public Task<List<DiskDrive>> GetDisksAsync() =>
-        Task.FromResult(_session.IsDemoMode ? DemoDataProvider.GetDisks() : new List<DiskDrive>());
+        Task.FromResult(new List<DiskDrive>());
 
     public Task<List<StorageVolume>> GetStorageVolumesAsync() =>
-        Task.FromResult(_session.IsDemoMode ? DemoDataProvider.GetStorageVolumes() : new List<StorageVolume>());
+        Task.FromResult(new List<StorageVolume>());
 
     public Task<List<MountEntry>> GetMountsWithStorageAsync() =>
-        Task.FromResult(_session.IsDemoMode ? DemoDataProvider.GetDemoMounts() : new List<MountEntry>());
+        Task.FromResult(new List<MountEntry>());
 
     public Task<ulong> GetFolderSizeAsync(string path) => Task.FromResult(0UL);
 
@@ -134,7 +132,7 @@ public class OctoHomeNativeBackend : ISystemBackend
         Task.FromResult(Staged("storage:usb-automount"));
 
     public Task<List<FileSystemEntry>> GetFoldersAsync(string path) =>
-        Task.FromResult(_session.IsDemoMode ? DemoDataProvider.GetFolders(path) : new List<FileSystemEntry>());
+        Task.FromResult(new List<FileSystemEntry>());
 
     public Task<(bool Ok, string Message)> CreateFolderAsync(string path) =>
         Task.FromResult(Staged("files:mkdir"));
@@ -161,7 +159,7 @@ public class OctoHomeNativeBackend : ISystemBackend
         Task.FromResult(Staged("files:upload"));
 
     public Task<List<SambaShare>> GetSambaSharesAsync() =>
-        Task.FromResult(_session.IsDemoMode ? DemoDataProvider.GetSambaShares() : new List<SambaShare>());
+        Task.FromResult(new List<SambaShare>());
 
     public Task<(bool Ok, string Message)> CreateSambaShareAsync(string path, bool anonymous) =>
         Task.FromResult(Staged("samba:create-share"));

@@ -987,7 +987,7 @@
     {
         _statusFilter = Session.DefaultAppsFilter;
         if (!Session.IsAuthenticated) return;
-        _bookmarks = Bookmarks.GetAll(Session.IsDemoMode);
+        _bookmarks = Bookmarks.GetAll();
         await LoadInstalledAsync();
 
         if (!string.IsNullOrWhiteSpace(EditQuery))
@@ -1051,17 +1051,9 @@
         _bannerMessage = msg;
         if (ok)
         {
-            if (_sessionIsDemo())
-            {
-                _upgradableMap.Remove(app.Name);
-                if (!string.IsNullOrWhiteSpace(app.StoreAppId)) _upgradableMap.Remove(app.StoreAppId);
-            }
-            else
-            {
-                _upgradableMap[app.Name] = "updating";
-                if (!string.IsNullOrWhiteSpace(app.StoreAppId)) _upgradableMap[app.StoreAppId] = "updating";
-                StartUpdateWatcher();
-            }
+            _upgradableMap[app.Name] = "updating";
+            if (!string.IsNullOrWhiteSpace(app.StoreAppId)) _upgradableMap[app.StoreAppId] = "updating";
+            StartUpdateWatcher();
         }
         _busyApp = null;
     }
@@ -1081,25 +1073,15 @@
             if (ok)
             {
                 succeeded++;
-                if (_sessionIsDemo())
-                {
-                    _upgradableMap.Remove(app.Name);
-                    if (!string.IsNullOrWhiteSpace(app.StoreAppId)) _upgradableMap.Remove(app.StoreAppId);
-                }
-                else
-                {
-                    _upgradableMap[app.Name] = "updating";
-                    if (!string.IsNullOrWhiteSpace(app.StoreAppId)) _upgradableMap[app.StoreAppId] = "updating";
-                }
+                _upgradableMap[app.Name] = "updating";
+                if (!string.IsNullOrWhiteSpace(app.StoreAppId)) _upgradableMap[app.StoreAppId] = "updating";
             }
         }
         _busyApp = null;
         _updatingAll = false;
-        if (!_sessionIsDemo() && succeeded > 0) StartUpdateWatcher();
+        if (succeeded > 0) StartUpdateWatcher();
         _bannerMessage = $"Started updates for {succeeded} of {targets.Count} app(s) — watching CasaOS progress...";
     }
-
-    private bool _sessionIsDemo() => Session.IsDemoMode;
 
     private void StartUpdateWatcher()
     {
@@ -1207,19 +1189,25 @@
 
     private void SaveBookmark()
     {
-        var (ok, msg) = Bookmarks.Add(_bmTitle, _bmUrl, _bmIcon, _bmCategory);
+        if (!Session.IsAdmin && !Session.Permissions.CanManageApps)
+        {
+            _bannerMessage = "Insufficient permissions to add web bookmarks.";
+            return;
+        }
+        var (ok, msg) = Bookmarks.Add(Session, _bmTitle, _bmUrl, _bmIcon, _bmCategory);
         _bannerMessage = msg;
         if (ok)
         {
-            _bookmarks = Bookmarks.GetAll(Session.IsDemoMode);
+            _bookmarks = Bookmarks.GetAll();
             _showBookmarkModal = false;
         }
     }
 
     private void DeleteBookmark(string id)
     {
-        Bookmarks.Remove(id);
-        _bookmarks = Bookmarks.GetAll(Session.IsDemoMode);
+        if (!Session.IsAdmin && !Session.Permissions.CanManageApps) return;
+        Bookmarks.Remove(Session, id);
+        _bookmarks = Bookmarks.GetAll();
     }
 
     private void CloseEditModal()

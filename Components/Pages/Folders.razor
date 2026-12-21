@@ -84,7 +84,10 @@
                             <div class="mono" style="font-size:11.5px; color:var(--text-muted); word-break:break-all;">@share.Path</div>
                             <div style="display:flex; justify-content:space-between; padding-top:8px; border-top:1px solid var(--border-subtle);">
                                 <button class="btn btn-sm" @onclick="() => NavigateFolderAsync(share.Path)">Browse</button>
-                                <button class="btn btn-sm btn-danger" @onclick="() => DeleteShareAsync(share.Id)">Unshare</button>
+                                @if (Session.IsAdmin)
+                                {
+                                    <button class="btn btn-sm btn-danger" @onclick="() => DeleteShareAsync(share.Id)">Unshare</button>
+                                }
                             </div>
                         </div>
                     }
@@ -815,6 +818,11 @@
 
     private void OpenShareModal(string path)
     {
+        if (!Session.IsAdmin)
+        {
+            SetStatus("Administrator privileges are required to manage Samba shares.", true);
+            return;
+        }
         _newSharePath = path;
         _newShareAnonymous = false;
         _showNewShare = true;
@@ -822,8 +830,20 @@
 
     private async Task CreateShareAsync()
     {
+        if (!Session.IsAdmin)
+        {
+            SetStatus("Administrator privileges are required to create Samba shares.", true);
+            _showNewShare = false;
+            return;
+        }
         if (string.IsNullOrWhiteSpace(_newSharePath)) return;
-        var (ok, msg) = await Api.CreateSambaShareAsync(_newSharePath.Trim(), _newShareAnonymous);
+        var cleanPath = HexCasaPermissions.CanonicalizePosixPath(_newSharePath.Trim());
+        if (!Session.Permissions.IsPathAllowed(cleanPath))
+        {
+            SetStatus("You do not have permission to share that path.", true);
+            return;
+        }
+        var (ok, msg) = await Api.CreateSambaShareAsync(cleanPath, _newShareAnonymous);
         SetStatus(msg, !ok);
         _showNewShare = false;
         if (ok) await LoadSharesAsync();
@@ -831,6 +851,11 @@
 
     private async Task DeleteShareAsync(string id)
     {
+        if (!Session.IsAdmin)
+        {
+            SetStatus("Administrator privileges are required to remove Samba shares.", true);
+            return;
+        }
         var (ok, msg) = await Api.DeleteSambaShareAsync(id);
         SetStatus(msg, !ok);
         await LoadSharesAsync();

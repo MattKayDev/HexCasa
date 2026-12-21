@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using HexCasa.Models;
 
 namespace HexCasa.Services;
@@ -38,8 +39,9 @@ public class RemoteAccessService
         return new RemoteAccessConfig();
     }
 
-    public void Save(RemoteAccessConfig config)
+    public void Save(CasaOsSessionState session, RemoteAccessConfig config)
     {
+        SessionGuard.RequireAdmin(session, "save remote access settings");
         config.UpdatedAt = DateTime.UtcNow;
         config.PublicUrl = (config.PublicUrl ?? string.Empty).Trim().TrimEnd('/');
         config.CustomDomain = (config.CustomDomain ?? string.Empty).Trim();
@@ -47,12 +49,17 @@ public class RemoteAccessService
         {
             Current = config;
             File.WriteAllText(_configPath, JsonSerializer.Serialize(config, JsonOpts));
+            if (!OperatingSystem.IsWindows())
+            {
+                try { File.SetUnixFileMode(_configPath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
+            }
         }
         OnChange?.Invoke();
     }
 
-    public async Task<RemoteReachabilityResult> TestPublicUrlAsync(string url)
+    public async Task<RemoteReachabilityResult> TestPublicUrlAsync(CasaOsSessionState session, string url)
     {
+        SessionGuard.RequireAdmin(session, "test remote access URL");
         var result = new RemoteReachabilityResult();
         var clean = (url ?? string.Empty).Trim().TrimEnd('/');
         if (string.IsNullOrWhiteSpace(clean))
@@ -66,12 +73,21 @@ public class RemoteAccessService
             clean = "https://" + clean;
         }
 
+        var targetUrl = $"{clean}/health";
+        var (urlOk, validUri, urlErr) = await SsrfGuard.ValidateOutboundUrlAsync(targetUrl, allowPrivate: false);
+        if (!urlOk || validUri is null)
+        {
+            result.Reachable = false;
+            result.Message = urlErr ?? "URL is blocked by SSRF policy.";
+            return result;
+        }
+
         try
         {
-            using var client = _httpClientFactory.CreateClient("CasaOs");
+            using var client = _httpClientFactory.CreateClient("OutboundSafe");
             client.Timeout = TimeSpan.FromSeconds(8);
             var sw = Stopwatch.StartNew();
-            var resp = await client.GetAsync($"{clean}/health");
+            using var resp = await client.GetAsync(validUri);
             sw.Stop();
             result.LatencyMs = sw.ElapsedMilliseconds;
             result.StatusCode = (int)resp.StatusCode;
@@ -88,14 +104,19 @@ public class RemoteAccessService
         return result;
     }
 
+    private static readonly Regex SafeTunnelTokenRegex = new(@"^[A-Za-z0-9._=-]+$", RegexOptions.Compiled);
+
     public static string BuildCloudflaredCompose(string tunnelToken)
     {
         var safeToken = (tunnelToken ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(safeToken) || !SafeTunnelTokenRegex.IsMatch(safeToken))
+            throw new ArgumentException("Invalid Cloudflare tunnel token. Only base64/URL-safe token characters are allowed.", nameof(tunnelToken));
+
         return $"""
                 name: cloudflared-hexcasa
                 services:
                   cloudflared:
-                    image: cloudflare/cloudflared:latest
+                    image: cloudflare/cloudflared:2025.2.1
                     container_name: cloudflared-hexcasa
                     restart: unless-stopped
                     network_mode: host
@@ -112,7 +133,7 @@ public class RemoteAccessService
         name: nginx-proxy-manager
         services:
           npm:
-            image: jc21/nginx-proxy-manager:latest
+            image: jc21/nginx-proxy-manager:2.12.3
             container_name: nginx-proxy-manager
             restart: unless-stopped
             ports:

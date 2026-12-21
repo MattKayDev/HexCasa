@@ -33,23 +33,10 @@ public class WebBookmarkStore
         Load();
     }
 
-    public List<WebBookmark> GetAll(bool isDemoMode = false)
+    public List<WebBookmark> GetAll()
     {
         lock (_lock)
         {
-            if (isDemoMode && _items.Count == 0)
-            {
-                return
-                [
-                    new()
-                    {
-                        Id = "demo-router",
-                        Title = "Router Admin",
-                        Url = "http://192.168.0.1",
-                        Category = "Network"
-                    }
-                ];
-            }
             return _items.Select(b => new WebBookmark
             {
                 Id = b.Id,
@@ -61,13 +48,22 @@ public class WebBookmarkStore
         }
     }
 
-    public (bool Ok, string Message) Add(string title, string url, string? iconUrl = null, string? category = null)
+    public (bool Ok, string Message) Add(CasaOsSessionState session, string title, string url, string? iconUrl = null, string? category = null)
     {
+        SessionGuard.RequirePermission(session, p => p.CanManageApps, "add web bookmarks");
         title = title.Trim();
         url = url.Trim();
         if (string.IsNullOrWhiteSpace(title)) return (false, "Title is required.");
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != "http" && uri.Scheme != "https"))
             return (false, "URL must start with http:// or https://");
+
+        var cleanIconUrl = iconUrl?.Trim() ?? string.Empty;
+        if (!string.IsNullOrEmpty(cleanIconUrl) &&
+            (!Uri.TryCreate(cleanIconUrl, UriKind.Absolute, out var iconUri) ||
+             (iconUri.Scheme != Uri.UriSchemeHttp && iconUri.Scheme != Uri.UriSchemeHttps)))
+        {
+            return (false, "Icon URL must start with http:// or https://");
+        }
 
         lock (_lock)
         {
@@ -76,7 +72,7 @@ public class WebBookmarkStore
                 Id = Guid.NewGuid().ToString("N")[..10],
                 Title = title,
                 Url = url,
-                IconUrl = iconUrl?.Trim() ?? "",
+                IconUrl = cleanIconUrl,
                 Category = string.IsNullOrWhiteSpace(category) ? "External" : category.Trim()
             });
             Save();
@@ -84,8 +80,9 @@ public class WebBookmarkStore
         return (true, $"Pinned web link '{title}'.");
     }
 
-    public void Remove(string id)
+    public void Remove(CasaOsSessionState session, string id)
     {
+        SessionGuard.RequirePermission(session, p => p.CanManageApps, "remove web bookmarks");
         lock (_lock)
         {
             if (_items.RemoveAll(b => b.Id == id) > 0)

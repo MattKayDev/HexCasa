@@ -181,7 +181,7 @@
             StateHasChanged();
             try
             {
-                await JS.InvokeVoidAsync("eval", "var el=document.getElementById('hexcasa-term-output'); if(el){el.scrollTop=el.scrollHeight;}");
+                await JS.InvokeVoidAsync("hexCasaTerminal.scrollToBottom", "hexcasa-term-output");
             }
             catch { }
         });
@@ -223,11 +223,11 @@
 
         if (!string.IsNullOrWhiteSpace(ContainerQuery))
         {
-            var safeName = System.Text.RegularExpressions.Regex.Replace(ContainerQuery.Trim(), @"[^a-zA-Z0-9_.-]", "");
-            if (!string.IsNullOrWhiteSpace(safeName))
+            var candidate = ContainerQuery.Trim();
+            if (System.Text.RegularExpressions.Regex.IsMatch(candidate, @"^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"))
             {
                 await Task.Delay(350);
-                await Term.SendLineAsync($"docker exec -it {safeName} sh -c 'command -v bash >/dev/null 2>&1 && exec bash || exec sh'");
+                await Term.SendLineAsync($"docker exec -it -- {candidate} sh -c 'command -v bash >/dev/null 2>&1 && exec bash || exec sh'");
             }
         }
     }

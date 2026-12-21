@@ -9,6 +9,7 @@ public class HexCasaUserStore
 {
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
     private readonly string _usersPath;
+    private readonly ServerSessionStore _serverSessions;
     private readonly object _lock = new();
     private List<HexCasaUser> _users;
 
@@ -22,15 +23,18 @@ public class HexCasaUserStore
 
     public event Action? OnChange;
 
-    public HexCasaUserStore(IWebHostEnvironment env)
+    public HexCasaUserStore(
+        IWebHostEnvironment env,
+        ServerSessionStore serverSessions)
     {
+        _serverSessions = serverSessions;
         var dataDir = Path.Combine(env.ContentRootPath, "data");
         Directory.CreateDirectory(dataDir);
         _usersPath = Path.Combine(dataDir, "hexcasa-users.json");
         _users = Load();
     }
 
-    public void RegisterBackendServiceSession(string serverUrl, string accessToken, string refreshToken)
+    internal void RegisterBackendServiceSession(string serverUrl, string accessToken, string refreshToken)
     {
         if (string.IsNullOrWhiteSpace(accessToken)) return;
         lock (_lock)
@@ -60,10 +64,15 @@ public class HexCasaUserStore
     private void SaveUnsafe()
     {
         File.WriteAllText(_usersPath, JsonSerializer.Serialize(_users, JsonOpts));
+        if (!OperatingSystem.IsWindows())
+        {
+            try { File.SetUnixFileMode(_usersPath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
+        }
     }
 
-    public List<HexCasaUser> GetAllUsers()
+    public List<HexCasaUser> GetAllUsers(CasaOsSessionState session)
     {
+        SessionGuard.RequireAdmin(session, "list HexCasa users");
         lock (_lock) return _users.OrderBy(u => u.Username).ToList();
     }
 
@@ -77,13 +86,14 @@ public class HexCasaUserStore
         lock (_lock) return _users.FirstOrDefault(u => u.Username.Equals(username.Trim(), StringComparison.OrdinalIgnoreCase));
     }
 
-    public (bool Ok, string Message) CreateUser(string username, string displayName, string password, HexCasaPermissions permissions)
+    public (bool Ok, string Message) CreateUser(CasaOsSessionState session, string username, string displayName, string password, HexCasaPermissions permissions)
     {
+        SessionGuard.RequireAdmin(session, "create HexCasa users");
         var cleanUser = (username ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(cleanUser) || cleanUser.Length < 2)
             return (false, "Username must be at least 2 characters.");
-        if (string.IsNullOrWhiteSpace(password) || password.Length < 4)
-            return (false, "Password must be at least 4 characters.");
+        if (string.IsNullOrWhiteSpace(password) || password.Length < 8)
+            return (false, "Password must be at least 8 characters.");
 
         lock (_lock)
         {
@@ -106,39 +116,53 @@ public class HexCasaUserStore
         return (true, $"Created HexCasa user '{cleanUser}'.");
     }
 
-    public (bool Ok, string Message) UpdateUser(string id, string displayName, bool isEnabled, HexCasaPermissions permissions, string? newPassword = null)
+    public (bool Ok, string Message) UpdateUser(CasaOsSessionState session, string id, string displayName, bool isEnabled, HexCasaPermissions permissions, string? newPassword = null)
     {
+        SessionGuard.RequireAdmin(session, "update HexCasa users");
+        bool shouldRevokeSessions = false;
         lock (_lock)
         {
             var user = _users.FirstOrDefault(u => u.Id == id);
             if (user is null) return (false, "User not found.");
 
+            var passwordChanged = !string.IsNullOrWhiteSpace(newPassword);
+            if (passwordChanged && newPassword!.Length < 8)
+                return (false, "New password must be at least 8 characters.");
+
             user.DisplayName = string.IsNullOrWhiteSpace(displayName) ? user.Username : displayName.Trim();
             user.IsEnabled = isEnabled;
             user.Permissions = permissions;
 
-            if (!string.IsNullOrWhiteSpace(newPassword))
+            if (passwordChanged)
             {
-                if (newPassword.Length < 4) return (false, "New password must be at least 4 characters.");
-                var (hash, salt) = HashPassword(newPassword);
+                var (hash, salt) = HashPassword(newPassword!);
                 user.PasswordHash = hash;
                 user.PasswordSalt = salt;
             }
 
+            shouldRevokeSessions = !isEnabled || passwordChanged;
             SaveUnsafe();
         }
+
+        if (shouldRevokeSessions)
+        {
+            _serverSessions.RevokeLocalUser(id);
+        }
+
         OnChange?.Invoke();
         return (true, "User updated.");
     }
 
-    public (bool Ok, string Message) DeleteUser(string id)
+    public (bool Ok, string Message) DeleteUser(CasaOsSessionState session, string id)
     {
+        SessionGuard.RequireAdmin(session, "delete HexCasa users");
         lock (_lock)
         {
             var removed = _users.RemoveAll(u => u.Id == id);
             if (removed == 0) return (false, "User not found.");
             SaveUnsafe();
         }
+        _serverSessions.RevokeLocalUser(id);
         OnChange?.Invoke();
         return (true, "User deleted.");
     }
@@ -148,11 +172,11 @@ public class HexCasaUserStore
         var user = GetByUsername(username);
         if (user is null) return (false, null, null); // Not a HexCasa-local user; caller can try CasaOS login
 
-        if (!user.IsEnabled)
-            return (false, null, "This HexCasa account is disabled.");
-
         if (!VerifyPassword(password, user.PasswordHash, user.PasswordSalt))
             return (false, null, "Invalid username or password.");
+
+        if (!user.IsEnabled)
+            return (false, null, "This HexCasa account is disabled.");
 
         if (isRemoteRequest && !user.Permissions.IsAdmin && !user.Permissions.CanAccessRemote)
             return (false, null, "Remote access is not permitted for this account. Sign in from the local network or ask an admin to enable Remote Access.");

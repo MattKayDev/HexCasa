@@ -11,6 +11,17 @@ public class HexCasaPermissions
     public bool CanAccessRemote { get; set; } = true;
     public List<string> AllowedSharePaths { get; set; } = new();
 
+    public static HexCasaPermissions None() => new()
+    {
+        IsAdmin = false,
+        CanAccessApps = false,
+        CanManageApps = false,
+        CanAccessStorage = false,
+        CanAccessShares = false,
+        CanAccessTerminal = false,
+        CanAccessRemote = false
+    };
+
     public static HexCasaPermissions FullAdmin() => new()
     {
         IsAdmin = true,
@@ -22,15 +33,39 @@ public class HexCasaPermissions
         CanAccessRemote = true
     };
 
+    public static string CanonicalizePosixPath(string? rawPath)
+    {
+        if (string.IsNullOrWhiteSpace(rawPath)) return "/";
+        var normalized = rawPath.Replace('\\', '/');
+        var stack = new List<string>();
+        foreach (var seg in normalized.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (seg == ".") continue;
+            if (seg == "..")
+            {
+                if (stack.Count > 0) stack.RemoveAt(stack.Count - 1);
+                continue;
+            }
+            stack.Add(seg);
+        }
+        return stack.Count == 0 ? "/" : "/" + string.Join('/', stack);
+    }
+
     public bool IsPathAllowed(string path)
     {
-        if (IsAdmin || AllowedSharePaths.Count == 0) return true;
-        var norm = (path ?? "/").TrimEnd('/');
-        if (string.IsNullOrEmpty(norm)) norm = "/";
+        if (IsAdmin) return true;
+        if (!CanAccessShares) return false;
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        if (path.Any(c => c < 0x20 || c == 0x7f)) return false;
+
+        var norm = CanonicalizePosixPath(path);
+        if (AllowedSharePaths.Count == 0) return true;
+
         return AllowedSharePaths.Any(allowed =>
         {
-            var a = allowed.Trim().TrimEnd('/');
-            if (string.IsNullOrEmpty(a)) return false;
+            if (string.IsNullOrWhiteSpace(allowed)) return false;
+            var a = CanonicalizePosixPath(allowed.Trim());
+            if (a == "/") return true;
             return norm.Equals(a, StringComparison.OrdinalIgnoreCase) ||
                    norm.StartsWith(a + "/", StringComparison.OrdinalIgnoreCase);
         });

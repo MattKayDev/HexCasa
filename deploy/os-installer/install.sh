@@ -9,7 +9,7 @@ set -euo pipefail
 
 HEXCASA_PORT="${HEXCASA_PORT:-80}"
 CASAOS_PORT="${CASAOS_PORT:-90}"
-IMAGE_TAG="${IMAGE_TAG:-latest}"
+IMAGE_TAG="${IMAGE_TAG:-0.15.2}"
 IMAGE_REPO="ghcr.io/mattkaydev/hexcasa"
 INSTALL_DIR="/opt/hexcasa"
 WITH_HDPARM=false
@@ -26,7 +26,7 @@ Usage:
 Options:
   --port <port>         Port for HexCasa Web UI (default: 80)
   --casaos-port <port>  Port for CasaOS backend gateway (default: 90)
-  --tag <tag>           HexCasa Docker image tag (default: latest)
+  --tag <tag>           HexCasa Docker image tag (default: 0.15.2)
   --with-hdparm         Also install hdparm & smartmontools for HDD spindown control
   --dry-run             Print actions without making changes
   -h, --help            Show this help message
@@ -53,6 +53,23 @@ if [[ "$DRY_RUN" == "false" && "$(id -u)" -ne 0 ]]; then
   exit 1
 fi
 
+validate_port() {
+  local name="$1"
+  local value="$2"
+  if [[ ! "$value" =~ ^[0-9]+$ ]] || (( value < 1 || value > 65535 )); then
+    err "${name} must be an integer between 1 and 65535 (got '${value}')."
+    exit 1
+  fi
+}
+
+validate_port "--port" "$HEXCASA_PORT"
+validate_port "--casaos-port" "$CASAOS_PORT"
+
+if [[ ! "$IMAGE_TAG" =~ ^[A-Za-z0-9._-]+$ ]]; then
+  err "Invalid --tag value '${IMAGE_TAG}'. Only alphanumeric characters, '.', '_' and '-' are allowed."
+  exit 1
+fi
+
 if [[ "$HEXCASA_PORT" == "$CASAOS_PORT" ]]; then
   err "HexCasa port ($HEXCASA_PORT) and CasaOS port ($CASAOS_PORT) must be different."
   exit 1
@@ -76,7 +93,16 @@ fi
 # 1. Install official CasaOS if not present
 if ! systemctl list-unit-files | grep -q "casaos-gateway.service"; then
   log "Installing official CasaOS..."
-  curl -fsSL https://get.casaos.io | bash
+  CASAOS_INSTALLER="$(mktemp /tmp/casaos-install.XXXXXX.sh)"
+  trap 'rm -f "$CASAOS_INSTALLER"' EXIT
+  curl -fsSL --proto '=https' --tlsv1.2 https://get.casaos.io -o "$CASAOS_INSTALLER"
+  if [[ ! -s "$CASAOS_INSTALLER" ]]; then
+    err "Failed to download CasaOS installer."
+    exit 1
+  fi
+  bash "$CASAOS_INSTALLER"
+  rm -f "$CASAOS_INSTALLER"
+  trap - EXIT
 else
   log "CasaOS is already installed — keeping your existing setup intact."
 fi

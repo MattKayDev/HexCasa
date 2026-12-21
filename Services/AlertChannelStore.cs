@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
 
 namespace HexCasa.Services;
 
@@ -74,14 +75,17 @@ public class AlertConfigDocument
 /// </summary>
 public class AlertChannelStore
 {
+    private const string ProtectedPrefix = "dp:";
     private readonly string _filePath;
+    private readonly IDataProtector _protector;
     private readonly object _lock = new();
     private AlertConfigDocument _doc = new();
 
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
 
-    public AlertChannelStore(IWebHostEnvironment env)
+    public AlertChannelStore(IWebHostEnvironment env, IDataProtectionProvider dpProvider)
     {
+        _protector = dpProvider.CreateProtector("HexCasa.AlertChannelStore.Secrets.v1");
         var dataDir = Directory.Exists("/app/data")
             ? "/app/data"
             : Path.Combine(env.ContentRootPath, "data");
@@ -90,7 +94,13 @@ public class AlertChannelStore
         Load();
     }
 
-    public AlertConfigDocument GetSnapshot()
+    public AlertConfigDocument GetSnapshot(CasaOsSessionState session)
+    {
+        SessionGuard.RequireAdmin(session, "view alert configuration");
+        return GetSnapshotInternal();
+    }
+
+    internal AlertConfigDocument GetSnapshotInternal()
     {
         lock (_lock)
         {
@@ -99,8 +109,9 @@ public class AlertChannelStore
         }
     }
 
-    public void SaveRules(AlertRulesConfig rules)
+    public void SaveRules(CasaOsSessionState session, AlertRulesConfig rules)
     {
+        SessionGuard.RequireAdmin(session, "save alert rules");
         lock (_lock)
         {
             _doc.Rules = rules;
@@ -108,8 +119,9 @@ public class AlertChannelStore
         }
     }
 
-    public (bool Ok, string Message) UpsertChannel(AlertChannel ch)
+    public (bool Ok, string Message) UpsertChannel(CasaOsSessionState session, AlertChannel ch)
     {
+        SessionGuard.RequireAdmin(session, "manage alert channels");
         ch.Name = ch.Name.Trim();
         ch.Provider = ch.Provider.Trim().ToLowerInvariant();
         ch.EndpointUrl = ch.EndpointUrl.Trim();
@@ -123,18 +135,24 @@ public class AlertChannelStore
         {
             case "discord":
             case "webhook":
-                if (!Uri.TryCreate(ch.EndpointUrl, UriKind.Absolute, out var u) || (u.Scheme != "http" && u.Scheme != "https"))
-                    return (false, "Webhook URL must start with http:// or https://");
+            {
+                var (okUrl, errUrl) = SsrfGuard.ValidateUrlSyntax(ch.EndpointUrl, SsrfGuard.AllowPrivateWebhooks);
+                if (!okUrl) return (false, errUrl ?? "Invalid webhook URL.");
                 break;
+            }
             case "pushover":
                 if (string.IsNullOrWhiteSpace(ch.TokenOrTopic) || string.IsNullOrWhiteSpace(ch.UserKeyOrSecret))
                     return (false, "Pushover requires both an App API Token and a User Key.");
                 break;
             case "ntfy":
+            {
                 if (string.IsNullOrWhiteSpace(ch.EndpointUrl)) ch.EndpointUrl = "https://ntfy.sh";
+                var (okUrl, errUrl) = SsrfGuard.ValidateUrlSyntax(ch.EndpointUrl, SsrfGuard.AllowPrivateWebhooks);
+                if (!okUrl) return (false, errUrl ?? "Invalid ntfy server URL.");
                 if (string.IsNullOrWhiteSpace(ch.TokenOrTopic))
                     return (false, "ntfy requires a Topic name.");
                 break;
+            }
         }
 
         lock (_lock)
@@ -147,8 +165,9 @@ public class AlertChannelStore
         return (true, $"Saved {ch.ProviderDisplayName} channel '{ch.Name}'.");
     }
 
-    public void ToggleChannel(string id, bool enabled)
+    public void ToggleChannel(CasaOsSessionState session, string id, bool enabled)
     {
+        SessionGuard.RequireAdmin(session, "toggle alert channels");
         lock (_lock)
         {
             var ch = _doc.Channels.FirstOrDefault(c => c.Id == id);
@@ -160,8 +179,9 @@ public class AlertChannelStore
         }
     }
 
-    public void DeleteChannel(string id)
+    public void DeleteChannel(CasaOsSessionState session, string id)
     {
+        SessionGuard.RequireAdmin(session, "delete alert channels");
         lock (_lock)
         {
             if (_doc.Channels.RemoveAll(c => c.Id == id) > 0)
@@ -169,7 +189,13 @@ public class AlertChannelStore
         }
     }
 
-    public void AddHistory(AlertHistoryEntry entry)
+    public void AddHistory(CasaOsSessionState session, AlertHistoryEntry entry)
+    {
+        SessionGuard.RequireAdmin(session, "record alert history");
+        AddHistoryInternal(entry);
+    }
+
+    internal void AddHistoryInternal(AlertHistoryEntry entry)
     {
         lock (_lock)
         {
@@ -180,12 +206,34 @@ public class AlertChannelStore
         }
     }
 
-    public void ClearHistory()
+    public void ClearHistory(CasaOsSessionState session)
     {
+        SessionGuard.RequireAdmin(session, "clear alert history");
         lock (_lock)
         {
             _doc.History.Clear();
             Save();
+        }
+    }
+
+    private string ProtectSecret(string? value)
+    {
+        if (string.IsNullOrEmpty(value)) return string.Empty;
+        if (value.StartsWith(ProtectedPrefix, StringComparison.Ordinal)) return value;
+        return ProtectedPrefix + _protector.Protect(value);
+    }
+
+    private string UnprotectSecret(string? value)
+    {
+        if (string.IsNullOrEmpty(value)) return string.Empty;
+        if (!value.StartsWith(ProtectedPrefix, StringComparison.Ordinal)) return value;
+        try
+        {
+            return _protector.Unprotect(value[ProtectedPrefix.Length..]);
+        }
+        catch
+        {
+            return string.Empty;
         }
     }
 
@@ -195,7 +243,14 @@ public class AlertChannelStore
         {
             if (!File.Exists(_filePath)) return;
             var json = File.ReadAllText(_filePath);
-            _doc = JsonSerializer.Deserialize<AlertConfigDocument>(json) ?? new();
+            var loaded = JsonSerializer.Deserialize<AlertConfigDocument>(json) ?? new();
+            foreach (var ch in loaded.Channels)
+            {
+                ch.EndpointUrl = UnprotectSecret(ch.EndpointUrl);
+                ch.TokenOrTopic = UnprotectSecret(ch.TokenOrTopic);
+                ch.UserKeyOrSecret = UnprotectSecret(ch.UserKeyOrSecret);
+            }
+            _doc = loaded;
         }
         catch
         {
@@ -207,7 +262,26 @@ public class AlertChannelStore
     {
         try
         {
-            File.WriteAllText(_filePath, JsonSerializer.Serialize(_doc, JsonOpts));
+            var toPersist = new AlertConfigDocument
+            {
+                Rules = _doc.Rules,
+                History = _doc.History,
+                Channels = _doc.Channels.Select(c => new AlertChannel
+                {
+                    Id = c.Id,
+                    Name = c.Name,
+                    Provider = c.Provider,
+                    Enabled = c.Enabled,
+                    EndpointUrl = ProtectSecret(c.EndpointUrl),
+                    TokenOrTopic = ProtectSecret(c.TokenOrTopic),
+                    UserKeyOrSecret = ProtectSecret(c.UserKeyOrSecret)
+                }).ToList()
+            };
+            File.WriteAllText(_filePath, JsonSerializer.Serialize(toPersist, JsonOpts));
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(_filePath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
         }
         catch { }
     }

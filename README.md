@@ -122,6 +122,18 @@ Your CasaOS installation, Docker containers, and `/DATA` files remain untouched.
 
 ---
 
+## Security & Production Deployment Guidance
+
+- **Keep `CASAOS_URL` Local or Use HTTPS:** In production, run HexCasa on the same host as CasaOS and set `CASAOS_URL` to a loopback/local bridge address (`http://127.0.0.1:80` or `http://host.docker.internal:80`)—or terminate TLS with an `https://` reverse proxy in front of CasaOS—so CasaOS credentials and JWTs never traverse your LAN in cleartext.
+- **Serve HexCasa over HTTPS for Remote Access:** When accessing HexCasa remotely, always place it behind HTTPS (Tailscale Serve, Cloudflare Tunnel, Caddy, or Nginx with TLS) so `HttpOnly` session cookies are transmitted securely.
+- **Explicitly Configure Trusted Reverse Proxies:** By default, HexCasa only trusts `X-Forwarded-For` / `X-Forwarded-Proto` headers from loopback (`127.0.0.1`, `::1`). If you run a reverse proxy on a separate container/host IP, set `HEXCASA_TRUSTED_PROXIES` (comma-separated IPs or CIDRs, e.g. `172.17.0.1,10.0.0.0/8`) so LAN-only (`CanAccessRemote = false`) policies remain accurate.
+- **Security Environment Variables:**
+  - `HEXCASA_ALLOW_CUSTOM_SERVER_URL` *(default: `false`)* — Keep `false` in production so the CasaOS target URL is locked to `CASAOS_URL`.
+  - `HEXCASA_TRUSTED_PROXIES` *(default: empty / loopback only)* — Comma-separated proxy IPs/CIDRs trusted for `ForwardedHeaders`.
+  - `HEXCASA_ALLOW_PRIVATE_WEBHOOKS` *(default: `false`)* — Set to `true` only if you intentionally point Smart Alerts (e.g. self-hosted `ntfy` or webhook) at a private LAN RFC1918 IP.
+
+---
+
 ## Troubleshooting & Reporting Issues
 
 If something isn't working as expected, please include your diagnostic logs when opening a [GitHub Issue](https://github.com/MattKayDev/HexCasa/issues/new/choose) so the problem can be identified quickly:
