@@ -12,7 +12,8 @@ A **HexOS-inspired Command Deck Web UI** built in **Blazor (.NET 10)** that runs
 >
 > Security vulnerabilities affecting **v0.15.1.2** (and earlier) are currently being patched. Until a fixed release is available, **do not expose HexCasa directly to the public Internet**—keep it restricted to your local network or behind a VPN.
 >
-> Once the patch is released, please update immediately and review your HexCasa user list for any unknown accounts.
+> Once the patch is released(its currently in PR and being tested),
+> please update immediately and review your HexCasa user list for any unknown accounts.
 
 ![HexCasa Walkthrough Demo](docs/screenshots/hexcasa-demo.gif)
 
